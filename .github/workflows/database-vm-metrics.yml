@@ -132,6 +132,27 @@ jobs:
             --all \
             --output json
 
+      - name: Diagnose direct execution lookup
+        continue-on-error: true
+        env:
+          OCI_INSTANCE_OCID: ${{ secrets.OCI_INSTANCE_OCID }}
+          COMMAND_ID: ${{ steps.submit.outputs.command_id }}
+        run: |
+          echo "Testing direct execution lookup for command: $COMMAND_ID"
+
+          if response=$(oci instance-agent command-execution get \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$OCI_INSTANCE_OCID" \
+            --query 'data.{state:"lifecycle-state",output:"content.text"}' \
+            --output json 2>/tmp/oci-direct-execution-get-error.log); then
+            echo "Direct execution lookup succeeded:"
+            printf '%s\n' "$response"
+          else
+            echo "Direct execution lookup failed. Full OCI response:" >&2
+            cat /tmp/oci-direct-execution-get-error.log >&2
+            echo "The main polling step will still run."
+          fi
+
       - name: Wait for metrics and retrieve output
         id: result
         env:
