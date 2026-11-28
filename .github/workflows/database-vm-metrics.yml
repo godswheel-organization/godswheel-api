@@ -123,14 +123,44 @@ jobs:
         env:
           OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
           OCI_INSTANCE_OCID: ${{ secrets.OCI_INSTANCE_OCID }}
+          COMMAND_ID: ${{ steps.submit.outputs.command_id }}
         run: |
           echo "Listing executions for database VM..."
 
-          oci instance-agent command-execution list \
+          if ! oci instance-agent command-execution list \
             --compartment-id "$OCI_COMPARTMENT_OCID" \
             --instance-id "$OCI_INSTANCE_OCID" \
             --all \
-            --output json
+            --output json > /tmp/oci-command-executions.json; then
+            echo "::error::Could not list OCI command executions"
+            exit 1
+          fi
+
+          echo "Looking for submitted command: $COMMAND_ID"
+
+          matching_execution=$(jq --arg command_id "$COMMAND_ID" '
+            [
+              .data[]?
+              | select(
+                  .instanceAgentCommandId == $command_id
+                  or .commandId == $command_id
+                )
+            ]
+          ' /tmp/oci-command-executions.json)
+
+          if [ "$(jq 'length' <<< "$matching_execution")" -gt 0 ]; then
+            echo "Matching execution found in list response:"
+            jq '.[0] | {
+              commandId: (.instanceAgentCommandId // .commandId),
+              lifecycleState,
+              content
+            }' <<< "$matching_execution"
+          else
+            echo "::warning::The list endpoint did not return the submitted command ID."
+            echo "Execution IDs returned by OCI:"
+            jq -r '.data[]? | (.instanceAgentCommandId // .commandId // "ID_FIELD_NOT_PRESENT")' \
+              /tmp/oci-command-executions.json
+          fi
 
       - name: Diagnose direct execution lookup
         continue-on-error: true
