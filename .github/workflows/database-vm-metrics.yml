@@ -11,7 +11,7 @@ permissions:
 jobs:
   collect-metrics:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -125,8 +125,8 @@ jobs:
           OCI_INSTANCE_OCID: ${{ secrets.OCI_INSTANCE_OCID }}
           COMMAND_ID: ${{ steps.submit.outputs.command_id }}
         run: |
-          for attempt in $(seq 1 2); do
-            echo "Checking command execution (attempt $attempt/2)..."
+          for attempt in $(seq 1 60); do
+            echo "Checking command execution (attempt $attempt/60)..."
 
             if ! response=$(oci instance-agent command-execution get \
               --command-id "$COMMAND_ID" \
@@ -137,7 +137,7 @@ jobs:
                 echo "::warning::OCI returned HTTP 404 while retrieving command execution."
                 echo "Full OCI response (including service code and request ID):" >&2
                 cat /tmp/oci-command-error.log >&2
-                echo "Retrying in 10 seconds..."
+                echo "Execution is not yet available. Retrying in 10 seconds..."
                 sleep 10
                 continue
               fi
