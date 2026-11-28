@@ -119,6 +119,19 @@ jobs:
 
           echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
 
+      - name: Diagnose OCI command executions
+        env:
+          OCI_COMPARTMENT_OCID: ${{ secrets.OCI_COMPARTMENT_OCID }}
+          OCI_INSTANCE_OCID: ${{ secrets.OCI_INSTANCE_OCID }}
+        run: |
+          echo "Listing executions for database VM..."
+
+          oci instance-agent command-execution list \
+            --compartment-id "$OCI_COMPARTMENT_OCID" \
+            --instance-id "$OCI_INSTANCE_OCID" \
+            --all \
+            --output json
+
       - name: Wait for metrics and retrieve output
         id: result
         env:
