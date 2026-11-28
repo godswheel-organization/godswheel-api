@@ -125,8 +125,8 @@ jobs:
           OCI_INSTANCE_OCID: ${{ secrets.OCI_INSTANCE_OCID }}
           COMMAND_ID: ${{ steps.submit.outputs.command_id }}
         run: |
-          for attempt in $(seq 1 36); do
-            echo "Checking command execution (attempt $attempt/36)..."
+          for attempt in $(seq 1 2); do
+            echo "Checking command execution (attempt $attempt/2)..."
 
             if ! response=$(oci instance-agent command-execution get \
               --command-id "$COMMAND_ID" \
