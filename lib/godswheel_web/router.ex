@@ -9,6 +9,10 @@ defmodule GodsWheelWeb.Router do
     plug GodsWheelWeb.Plugs.Authenticate
   end
 
+  pipeline :admin_api do
+    plug GodsWheelWeb.Plugs.RequireAdmin
+  end
+
   pipeline :dashboard do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -56,6 +60,22 @@ defmodule GodsWheelWeb.Router do
     get "/sermon-bookmarks", Sermon.SermonUserController, :bookmarks
   end
 
+  scope "/api/v1/admin", GodsWheelWeb do
+    pipe_through :api
+
+    post "/auth/login", AdminAuthController, :login
+    post "/auth/forgot-password", AdminAuthController, :forgot_password
+    post "/auth/reset-password", AdminAuthController, :reset_password
+  end
+
+  scope "/api/v1/admin", GodsWheelWeb do
+    pipe_through [:api, :authenticated_api, :admin_api]
+
+    get "/auth/me", AdminAuthController, :me
+    post "/auth/logout", AdminAuthController, :logout
+    post "/auth/logout-all", AdminAuthController, :logout_all
+    put "/auth/change-password", AdminAuthController, :change_password
+  end
 
   get "/api/v1/openapi.json", GodsWheelWeb.OpenApiController, :spec
   get "/swagger", GodsWheelWeb.OpenApiController, :swagger_ui

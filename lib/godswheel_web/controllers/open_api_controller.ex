@@ -47,6 +47,7 @@ defmodule GodsWheelWeb.OpenApiController do
       tags: [
         %{name: "Health", description: "Service health checks"},
         %{name: "Authentication", description: "Account registration and authentication"},
+        %{name: "Admin", description: "Administrator authentication and administrative operations"},
         %{name: "Sermons", description: "Public sermon discovery and catalogue"},
         %{name: "Categories", description: "Public sermon categories"},
         %{name: "Speakers", description: "Public sermon speakers"},
@@ -469,6 +470,107 @@ defmodule GodsWheelWeb.OpenApiController do
               "401" => response("Authentication required.", "ErrorResponse")
             }
           }
+        },
+        "/api/v1/admin/auth/login" => %{
+          post:
+            operation(
+              "Admin",
+              "Admin login",
+              "Authenticates an existing administrator. Public user accounts cannot log in through this endpoint. Administrator accounts are provisioned outside the public signup flow.",
+              "LoginRequest",
+              %{
+                "200" => response("Administrator authenticated and session created.", "AdminSessionResponse"),
+                "401" => response("Invalid email or password, or account is not an administrator.", "ErrorResponse"),
+                "422" => response("Missing or invalid login fields.", "ErrorResponse")
+              }
+            )
+        },
+        "/api/v1/admin/auth/forgot-password" => %{
+          post:
+            operation(
+              "Admin",
+              "Request admin password reset",
+              "Requests password-reset instructions for an existing verified administrator. The response is generic and does not reveal whether an administrator account exists for the supplied email.",
+              "EmailRequest",
+              %{
+                "200" => response("Generic password-reset confirmation.", "MessageResponse"),
+                "422" => response("A valid email address is required.", "ErrorResponse")
+              }
+            )
+        },
+        "/api/v1/admin/auth/reset-password" => %{
+          post:
+            operation(
+              "Admin",
+              "Reset admin password",
+              "Consumes a single-use administrator password-reset token and updates the password. Successful reset revokes the administrator's active sessions.",
+              "ResetPasswordRequest",
+              %{
+                "200" => response("Administrator password reset successfully.", "MessageResponse"),
+                "422" => response("The token is invalid or expired, or the new password does not meet the requirements.", "ErrorResponse")
+              }
+            )
+        },
+        "/api/v1/admin/auth/me" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "Get current administrator",
+            description: "Returns the authenticated administrator's profile.",
+            security: [%{BearerAuth: []}],
+            responses: %{
+              "200" => response("Current administrator.", "AdminResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/auth/logout" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Log out current administrator session",
+            security: [%{BearerAuth: []}],
+            responses: %{
+              "200" => response("Current administrator session revoked.", "MessageResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/auth/logout-all" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Log out all administrator sessions",
+            description: "Revokes all active sessions belonging to the authenticated administrator.",
+            security: [%{BearerAuth: []}],
+            responses: %{
+              "200" => response("All administrator sessions revoked.", "MessageResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/auth/change-password" => %{
+          put: %{
+            tags: ["Admin"],
+            summary: "Change administrator password",
+            description: "Changes the authenticated administrator's password after verifying the current password. The current session remains active and other active sessions are revoked.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema: ref_schema("ChangePasswordRequest")
+                }
+              }
+            },
+            responses: %{
+              "200" => response("Password changed; other active sessions have been revoked.", "MessageResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required or current password is incorrect.", "ErrorResponse"),
+              "422" => response("Required fields are missing or the new password is invalid.", "ErrorResponse"),
+              "500" => response("The password could not be changed due to an unexpected error.", "ErrorResponse")
+            }
+          }
         }
       },
       components: %{
@@ -480,6 +582,42 @@ defmodule GodsWheelWeb.OpenApiController do
           }
         },
         schemas: %{
+          AdminSessionResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data:
+                  object_schema(
+                    %{
+                      admin: ref_schema("Admin"),
+                      access_token: string_schema("Signed JWT access token"),
+                      token_type: %{type: "string", enum: ["Bearer"]},
+                      issued_at: %{type: "string", format: "date-time"}
+                    },
+                    ["admin", "access_token", "token_type", "issued_at"]
+                  )
+              },
+              ["success", "data"]
+            ),
+          AdminResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: ref_schema("Admin")
+              },
+              ["success", "data"]
+            ),
+          Admin:
+            object_schema(
+              %{
+                id: %{type: "string", format: "uuid"},
+                full_name: string_schema("Administrator's full name"),
+                email: string_schema("Administrator email address", format: "email"),
+                email_verified: %{type: "boolean"},
+                is_admin: %{type: "boolean", enum: [true]}
+              },
+              ["id", "full_name", "email", "email_verified", "is_admin"]
+            ),
           LegalDocumentResponse:
             object_schema(
               %{

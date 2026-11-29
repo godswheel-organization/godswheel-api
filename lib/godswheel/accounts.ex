@@ -298,6 +298,22 @@ defmodule GodsWheel.Accounts do
 
   def request_password_reset(_email), do: :ok
 
+  def request_admin_password_reset(email) when is_binary(email) do
+    normalized_email = email |> String.trim() |> String.downcase()
+
+    case Repo.one(
+           from user in User,
+             where:
+               user.email == ^normalized_email and user.is_admin == true and
+                 not is_nil(user.email_verified_at)
+         ) do
+      %User{} = user -> create_password_reset_token(user)
+      _ -> :ok
+    end
+  end
+
+  def request_admin_password_reset(_email), do: :ok
+
   defp create_email_verification_token!(user) do
     raw_token = generate_token()
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
@@ -361,9 +377,8 @@ defmodule GodsWheel.Accounts do
     )
   end
 
-  defp password_reset_token_ttl_seconds do
-    Application.get_env(:godswheel, :password_reset_token_ttl_seconds, 900)
-  end
+  defp password_reset_token_ttl_seconds,
+    do: Application.get_env(:godswheel, :password_reset_token_ttl_seconds, 900)
 
   defp create_password_reset_token(user) do
     raw_token = generate_token()
@@ -497,6 +512,56 @@ defmodule GodsWheel.Accounts do
   end
 
   def reset_password(_token, _password), do: {:error, :invalid_or_expired_token}
+
+  def reset_admin_password(token, password)
+      when is_binary(token) and is_binary(password) do
+    token_hash = hash_token(token)
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    Repo.transaction(fn ->
+      reset_token =
+        Repo.one(
+          from token in PasswordResetToken,
+            join: user in assoc(token, :user),
+            where:
+              token.token_hash == ^token_hash and is_nil(token.used_at) and
+                token.expires_at > ^now and user.is_admin == true,
+            lock: "FOR UPDATE"
+        )
+
+      if is_nil(reset_token), do: Repo.rollback(:invalid_or_expired_token)
+
+      user = Repo.get!(User, reset_token.user_id)
+
+      case User.password_changeset(user, %{password: password}) |> Repo.update() do
+        {:ok, updated_user} ->
+          Repo.update_all(
+            from(token in PasswordResetToken,
+              where: token.user_id == ^user.id and is_nil(token.used_at)
+            ),
+            set: [used_at: now]
+          )
+
+          Repo.update_all(
+            from(session in UserSession,
+              where: session.user_id == ^user.id and session.is_valid == true
+            ),
+            set: [is_valid: false, revoked_at: now]
+          )
+
+          updated_user
+
+        {:error, changeset} ->
+          Repo.rollback(changeset)
+      end
+    end)
+    |> case do
+      {:ok, user} -> {:ok, user}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  def reset_admin_password(_token, _password), do: {:error, :invalid_or_expired_token}
 
   defp generate_token do
     :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
