@@ -213,7 +213,7 @@ if config_env() in [:prod, :staging] do
   #
   #     config :swoosh, :api_client, Swoosh.ApiClient.Req
   #
-  # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
+  # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details...
 end
 
 config :godswheel, :storage_adapter, GodsWheel.Storage.Tigris
