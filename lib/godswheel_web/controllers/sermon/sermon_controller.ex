@@ -7,7 +7,7 @@ defmodule GodsWheelWeb.Sermon.SermonController do
   alias GodsWheelWeb.Sermon.SermonJSON
 
   def index(conn, params) do
-    case Sermons.list_sermons(params) do
+    case Sermons.list_sermons(params, conn.assigns[:current_user]) do
       {:ok, result} ->
         json(conn, SermonJSON.index(result))
 
@@ -17,7 +17,7 @@ defmodule GodsWheelWeb.Sermon.SermonController do
   end
 
   def show(conn, %{"id" => id}) do
-    case Sermons.get_sermon(id) do
+    case Sermons.get_sermon(id, conn.assigns[:current_user]) do
       {:ok, sermon} ->
         json(conn, SermonJSON.show(sermon))
 
@@ -27,7 +27,7 @@ defmodule GodsWheelWeb.Sermon.SermonController do
   end
 
   def audio(conn, %{"id" => id}) do
-    with {:ok, audio_key} <- Sermons.get_sermon_audio(id),
+    with {:ok, audio_key} <- Sermons.get_sermon_audio(id, conn.assigns[:current_user]),
          {:ok, playback} <- Storage.playback_url(audio_key) do
       conn
       |> put_resp_header("cache-control", "no-store")

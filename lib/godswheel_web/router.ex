@@ -5,6 +5,10 @@ defmodule GodsWheelWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :optional_auth do
+    plug GodsWheelWeb.Plugs.OptionalAuth
+  end
+
   pipeline :authenticated_api do
     plug GodsWheelWeb.Plugs.Authenticate
   end
@@ -31,9 +35,6 @@ defmodule GodsWheelWeb.Router do
     get "/health/live", HealthController, :live
     get "/legal/terms", LegalController, :terms
     get "/legal/privacy", LegalController, :privacy
-    get "/sermons", Sermon.SermonController, :index
-    get "/sermons/:id", Sermon.SermonController, :show
-    get "/sermons/:id/audio", Sermon.SermonController, :audio
     get "/categories", Sermon.CategoryController, :index
     get "/speakers", Sermon.SpeakerController, :index
     post "/auth/signup", AuthController, :signup
@@ -45,12 +46,21 @@ defmodule GodsWheelWeb.Router do
   end
 
   scope "/api/v1", GodsWheelWeb do
+    pipe_through [:api, :optional_auth]
+
+    get "/sermons", Sermon.SermonController, :index
+    get "/sermons/:id", Sermon.SermonController, :show
+    get "/sermons/:id/audio", Sermon.SermonController, :audio
+  end
+
+  scope "/api/v1", GodsWheelWeb do
     pipe_through [:api, :authenticated_api]
 
     get "/auth/me", AuthController, :me
     post "/auth/logout", AuthController, :logout
     post "/auth/logout-all", AuthController, :logout_all
     get "/sermons/:id/progress", Sermon.SermonUserController, :progress
+    post "/sermons/:id/playback-sessions", Sermon.SermonUserController, :record_playback_session
     put "/sermons/:id/progress", Sermon.SermonUserController, :save_progress
     put "/auth/change-password", AuthController, :change_password
     get "/sermons/:id/note", Sermon.SermonUserController, :note
@@ -72,6 +82,8 @@ defmodule GodsWheelWeb.Router do
     pipe_through [:api, :authenticated_api, :admin_api]
 
     get "/auth/me", AdminAuthController, :me
+    get "/dashboard/overview", Admin.DashboardController, :overview
+    get "/dashboard/listening-activity", Admin.DashboardController, :listening_activity
     post "/auth/logout", AdminAuthController, :logout
     post "/auth/logout-all", AdminAuthController, :logout_all
     put "/auth/change-password", AdminAuthController, :change_password

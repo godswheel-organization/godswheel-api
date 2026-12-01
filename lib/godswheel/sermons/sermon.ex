@@ -1,6 +1,7 @@
 defmodule GodsWheel.Sermons.Sermon do
   use Ecto.Schema
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -26,6 +27,19 @@ defmodule GodsWheel.Sermons.Sermon do
       on_replace: :delete
 
     timestamps(type: :utc_datetime_usec)
+  end
+
+
+  @doc """
+  Restricts a sermon query to sermons whose publication time has arrived.
+
+  Use this scope for every listener-facing sermon query.
+  """
+  def published(query \\ __MODULE__) do
+    now = DateTime.utc_now()
+
+    from sermon in query,
+      where: not is_nil(sermon.published_at) and sermon.published_at <= ^now
   end
 
   def changeset(sermon, attrs) do

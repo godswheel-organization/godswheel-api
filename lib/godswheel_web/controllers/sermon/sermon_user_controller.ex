@@ -47,6 +47,48 @@ defmodule GodsWheelWeb.Sermon.SermonUserController do
     end
   end
 
+  def record_playback_session(conn, %{"id" => sermon_id} = params) do
+    user_id = conn.assigns.current_user.id
+    intervals = params["listened_segments"]
+
+    case Sermons.PlaybackAnalyticsBuffer.put(user_id, sermon_id, intervals) do
+      {:ok, :buffered} ->
+        if params["flush"] == true do
+          case Sermons.PlaybackAnalyticsBuffer.flush_session(user_id, sermon_id) do
+            {:ok, session} ->
+              Response.send_success(conn, :accepted, %{
+                session_id: session.session_id,
+                status: "flushed",
+                listened_seconds: session.listened_seconds,
+                completed: not is_nil(session.completed_at)
+              })
+
+            {:error, :not_found} ->
+              sermon_not_found(conn)
+
+            {:error, _reason} ->
+              invalid_playback_session(conn)
+          end
+        else
+          Response.send_success(conn, :accepted, %{status: "buffered"})
+        end
+
+      {:error, _reason} ->
+        invalid_playback_session(conn)
+    end
+  end
+
+  def record_playback_session(conn, _params), do: invalid_playback_session(conn)
+
+  defp invalid_playback_session(conn) do
+    Response.send_error(
+      conn,
+      :unprocessable_entity,
+      "invalid_playback_session",
+      "Provide listened_segments as an array of [start_seconds, end_seconds] intervals."
+    )
+  end
+
   def note(conn, %{"id" => sermon_id}) do
     case Sermons.get_sermon_note(conn.assigns.current_user.id, sermon_id) do
       {:ok, note} ->

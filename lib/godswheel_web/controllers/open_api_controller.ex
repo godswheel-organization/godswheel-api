@@ -95,11 +95,14 @@ defmodule GodsWheelWeb.OpenApiController do
               ],
               "SermonListResponse"
             )
+            |> Map.put(:security, [%{}, %{BearerAuth: []}])
         },
         "/api/v1/sermons/{id}" => %{
           get: %{
             tags: ["Sermons"],
             summary: "Get sermon",
+            description: "Public endpoint. Anonymous callers and ordinary users can retrieve published sermons. Administrators supplying a valid bearer token can retrieve any sermon, including drafts and scheduled sermons. Missing, invalid, expired, or revoked tokens are treated as anonymous.",
+            security: [%{}, %{BearerAuth: []}],
             parameters: [
               %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
             ],
@@ -114,7 +117,8 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Sermons"],
             summary: "Play sermon audio",
             description:
-              "Returns a short-lived presigned URL for a published sermon. The audio object key is read from the sermon audio_url field. The browser streams directly from the configured private object-storage provider; configure bucket CORS to allow GET and HEAD requests from the frontend origin.",
+              "Public endpoint. Anonymous callers and ordinary users can play published sermons. Administrators supplying a valid bearer token can retrieve audio for any sermon, including drafts and scheduled sermons. Missing, invalid, expired, or revoked tokens are treated as anonymous. Returns a short-lived presigned URL; the browser streams directly from the configured private object-storage provider.",
+            security: [%{}, %{BearerAuth: []}],
             parameters: [
               %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
             ],
@@ -284,6 +288,57 @@ defmodule GodsWheelWeb.OpenApiController do
               "SermonListResponse"
             )
             |> Map.put(:security, [%{BearerAuth: []}])
+        },
+        "/api/v1/admin/dashboard/overview" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "Get dashboard overview",
+            description: "Returns published sermon count, category count, qualifying plays this week, and new listener registrations this week. A play qualifies after at least 30 listened seconds.",
+            security: [%{BearerAuth: []}],
+            responses: %{
+              "200" => response("Dashboard summary metrics.", "DashboardOverviewResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/dashboard/listening-activity" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "Get listening activity",
+            description: "Returns daily plays, listening minutes, and completion rate for this week or the last 30 days. A play qualifies after at least 30 listened seconds.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "period", in: "query", required: false, schema: %{type: "string", enum: ["this_week", "last_30_days"], default: "this_week"}}
+            ],
+            responses: %{
+              "200" => response("Listening activity aggregates.", "ListeningActivityResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "422" => response("Invalid period.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/sermons/{id}/playback-sessions" => %{
+          post: %{
+            tags: ["Sermons"],
+            summary: "Record playback session analytics",
+            description: "Queues listening intervals in an in-memory buffer and persists accumulated session data periodically (60 seconds by default). Send listened_segments as half-open [start_seconds, end_seconds] intervals representing audio actually played. The backend identifies the listener from the access token and finds their unfinished session for this sermon, creating a new session when none exists or the previous one is completed. The frontend does not generate or submit a session_id. The backend merges overlapping and adjacent intervals, calculates unique audio coverage, and marks the session completed once coverage reaches 90% of the sermon duration. Seeking alone does not count. Set flush=true on a final player-exit/completion update to request an immediate flush; this is only a flush hint and does not mark the session completed. Only currently published sermons are accepted when flushed.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            requestBody: %{
+              required: true,
+              content: %{"application/json" => %{schema: ref_schema("PlaybackSessionRequest")}}
+            },
+            responses: %{
+              "202" => response("Playback analytics accepted into the buffer, or flushed when requested.", "PlaybackSessionBufferedResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "404" => response("Published sermon not found.", "ErrorResponse"),
+              "422" => response("Invalid playback session payload.", "ErrorResponse")
+            }
+          }
         },
         "/api/v1/health" => %{
           get: %{
@@ -582,6 +637,104 @@ defmodule GodsWheelWeb.OpenApiController do
           }
         },
         schemas: %{
+          DashboardOverviewResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: object_schema(
+                  %{
+                    published_sermons: %{type: "integer"},
+                    categories: %{type: "integer"},
+                    plays_this_week: %{type: "integer"},
+                    new_listeners_this_week: %{type: "integer"}
+                  },
+                  ["published_sermons", "categories", "plays_this_week", "new_listeners_this_week"]
+                )
+              },
+              ["success", "data"]
+            ),
+          ListeningActivityResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: object_schema(
+                  %{
+                    period: %{type: "string"},
+                    metrics: object_schema(
+                      %{
+                        total_plays: %{type: "integer"},
+                        total_minutes_listened: %{type: "number"},
+                        completion_rate: %{type: "number"}
+                      },
+                      ["total_plays", "total_minutes_listened", "completion_rate"]
+                    ),
+                    daily_activity: %{type: "array", items: object_schema(
+                      %{
+                        date: %{type: "string", format: "date"},
+                        plays: %{type: "integer"},
+                        minutes_listened: %{type: "number"},
+                        completion_rate: %{type: "number"}
+                      },
+                      ["date", "plays", "minutes_listened", "completion_rate"]
+                    )}
+                  },
+                  ["period", "metrics", "daily_activity"]
+                )
+              },
+              ["success", "data"]
+            ),
+          RecentSermonsResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: %{type: "array", items: ref_schema("SermonSummary")}
+              },
+              ["success", "data"]
+            ),
+          PlaybackSessionRequest:
+            object_schema(
+              %{
+                listened_segments: %{
+                  type: "array",
+                  description: "Audio intervals actually played, represented as [start_seconds, end_seconds].",
+                  items: %{type: "array", minItems: 2, maxItems: 2, items: %{type: "integer", minimum: 0}}
+                },
+                flush: %{type: "boolean", description: "Optional hint to flush this session immediately, for example when the player exits or completes."}
+              },
+              ["listened_segments"]
+            ),
+          PlaybackSessionBufferedResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: object_schema(
+                  %{
+                    status: %{type: "string", enum: ["buffered", "flushed"]},
+                    session_id: %{type: "string", format: "uuid", description: "Returned when flush=true and the buffered session has been persisted."},
+                    listened_seconds: %{type: "integer"},
+                    completed: %{type: "boolean"}
+                  },
+                  ["status"]
+                )
+              },
+              ["success", "data"]
+            ),
+          PlaybackSessionResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: object_schema(
+                  %{
+                    session_id: %{type: "string", format: "uuid"},
+                    listened_seconds: %{type: "integer", description: "Unique listened seconds after interval merging."},
+                    listened_segments: %{type: "array", items: %{type: "array", items: %{type: "integer"}}},
+                    completed: %{type: "boolean", description: "True when unique listened coverage reaches 90% of sermon duration."}
+                  },
+                  ["session_id", "listened_seconds", "listened_segments", "completed"]
+                )
+              },
+              ["success", "data"]
+            ),
           AdminSessionResponse:
             object_schema(
               %{

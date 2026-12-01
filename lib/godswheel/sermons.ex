@@ -25,8 +25,8 @@ defmodule GodsWheel.Sermons do
     :published_at,
     :speaker_id
   ]
-  def list_sermons(params \\ %{}) do
-    list_sermons_query(published_sermons_query(), params)
+  def list_sermons(params \\ %{}, user \\ nil) do
+    list_sermons_query(sermons_query(user), params)
   end
 
   def list_bookmarked_sermons(user_id, params \\ %{}) do
@@ -134,9 +134,13 @@ defmodule GodsWheel.Sermons do
     end
   end
 
-  defp published_sermons_query do
-    now = DateTime.utc_now()
+  defp sermons_query(%{is_admin: true}) do
+    all_sermons_query()
+  end
 
+  defp sermons_query(_user), do: published_sermons_query()
+
+  defp all_sermons_query do
     speaker_query =
       from speaker in Speaker,
         select: struct(speaker, [:id, :name])
@@ -145,11 +149,23 @@ defmodule GodsWheel.Sermons do
       from category in Category,
         select: struct(category, [:id, :name, :slug])
 
-    from sermon in Sermon,
-      as: :sermon,
-      where: not is_nil(sermon.published_at) and sermon.published_at <= ^now,
-      select: struct(sermon, ^@sermon_summary_fields),
-      preload: [speaker: ^speaker_query, categories: ^category_query]
+    from(sermon in Sermon, as: :sermon)
+    |> select([sermon], struct(sermon, ^@sermon_summary_fields))
+    |> preload([sermon], speaker: ^speaker_query, categories: ^category_query)
+  end
+
+  defp published_sermons_query do
+    speaker_query =
+      from speaker in Speaker,
+        select: struct(speaker, [:id, :name])
+
+    category_query =
+      from category in Category,
+        select: struct(category, [:id, :name, :slug])
+
+    Sermon.published(from sermon in Sermon, as: :sermon)
+    |> select([sermon], struct(sermon, ^@sermon_summary_fields))
+    |> preload([sermon], speaker: ^speaker_query, categories: ^category_query)
   end
 
   defp list_sermons_query(query, params) do
@@ -169,46 +185,40 @@ defmodule GodsWheel.Sermons do
     end
   end
 
-  defp published_sermon?(sermon_id) do
-    now = DateTime.utc_now()
+  defp sermon_visibility_query(%{is_admin: true}), do: Sermon
+  defp sermon_visibility_query(_user), do: Sermon.published()
 
-    Repo.exists?(
-      from sermon in Sermon,
-        where:
-          sermon.id == ^sermon_id and not is_nil(sermon.published_at) and
-            sermon.published_at <= ^now
-    )
+  defp published_sermon?(sermon_id) do
+    Repo.exists?(from sermon in Sermon.published(), where: sermon.id == ^sermon_id)
   end
 
   defp cast_uuid(value) when is_binary(value), do: Ecto.UUID.cast(value)
   defp cast_uuid(_value), do: :error
 
-  def get_sermon(id) when is_binary(id) do
-    now = DateTime.utc_now()
+  def get_sermon(id, user \\ nil)
 
+  def get_sermon(id, user) when is_binary(id) do
     case Repo.one(
-           from sermon in Sermon,
-             where:
-               sermon.id == ^id and not is_nil(sermon.published_at) and
-                 sermon.published_at <= ^now,
+           from(sermon in sermon_visibility_query(user),
+             where: sermon.id == ^id,
              preload: [:speaker, :categories, :scriptures]
+           )
          ) do
       nil -> {:error, :not_found}
       sermon -> {:ok, sermon}
     end
   end
 
-  def get_sermon(_id), do: {:error, :not_found}
+  def get_sermon(_id, _user), do: {:error, :not_found}
 
-  def get_sermon_audio(id) when is_binary(id) do
-    now = DateTime.utc_now()
+  def get_sermon_audio(id, user \\ nil)
 
+  def get_sermon_audio(id, user) when is_binary(id) do
     case Repo.one(
-           from sermon in Sermon,
-             where:
-               sermon.id == ^id and not is_nil(sermon.published_at) and
-                 sermon.published_at <= ^now,
+           from(sermon in sermon_visibility_query(user),
+             where: sermon.id == ^id,
              select: sermon.audio_url
+           )
          ) do
       nil ->
         {:error, :not_found}
@@ -222,7 +232,7 @@ defmodule GodsWheel.Sermons do
     end
   end
 
-  def get_sermon_audio(_id), do: {:error, :not_found}
+  def get_sermon_audio(_id, _user), do: {:error, :not_found}
 
   def list_categories(params \\ %{}) do
     with {:ok, pagination} <- pagination(params),
