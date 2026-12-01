@@ -27,6 +27,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          ENCODED_EMAIL=$(python3 -c \
+            'import os, urllib.parse; print(urllib.parse.quote(os.environ["GIGALIXIR_EMAIL"], safe=""))')
+
+          ENCODED_API_KEY=$(python3 -c \
+            'import os, urllib.parse; print(urllib.parse.quote(os.environ["GIGALIXIR_API_KEY"], safe=""))')
+
           # Do not leave credentials in the repository's Git configuration.
           cleanup() {
             git remote remove gigalixir >/dev/null 2>&1 || true
