@@ -19,10 +19,27 @@ jobs:
           fetch-depth: 0
 
       - name: Deploy to Gigalixir
-        uses: gigalixir/gigalixir-action@v0
-        with:
-          GIGALIXIR_USERNAME: ${{ secrets.GIGALIXIR_EMAIL }}
-          GIGALIXIR_PASSWORD: ${{ secrets.GIGALIXIR_API_KEY }}
+        env:
+          GIGALIXIR_EMAIL: ${{ secrets.GIGALIXIR_EMAIL }}
+          GIGALIXIR_API_KEY: ${{ secrets.GIGALIXIR_API_KEY }}
           GIGALIXIR_APP: godswheel
-          MIGRATIONS: false
-          SSH_PRIVATE_KEY: ${{ secrets.GIGALIXIR_SSH_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ENCODED_EMAIL=$(python3 -c \
+            'import os, urllib.parse; print(urllib.parse.quote(os.environ["GIGALIXIR_EMAIL"], safe=""))')
+
+          ENCODED_API_KEY=$(python3 -c \
+            'import os, urllib.parse; print(urllib.parse.quote(os.environ["GIGALIXIR_API_KEY"], safe=""))')
+
+          # Do not leave credentials in the repository's Git configuration.
+          cleanup() {
+            git remote remove gigalixir >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          git remote add gigalixir \
+            "https://${ENCODED_EMAIL}:${ENCODED_API_KEY}@git.gigalixir.com/${GIGALIXIR_APP}.git"
+
+          git push -f gigalixir HEAD:refs/heads/master
