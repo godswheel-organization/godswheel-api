@@ -14,6 +14,8 @@ defmodule GodsWheel.Sermons.Sermon do
     field :thumbnail_url, :string
     field :duration_seconds, :integer
     field :language, :string
+    field :source, :string
+    field :sermon_upload_id, :binary_id
     field :published_at, :utc_datetime_usec
 
     belongs_to :speaker, GodsWheel.Sermons.Speaker
@@ -52,6 +54,10 @@ defmodule GodsWheel.Sermons.Sermon do
       :thumbnail_url,
       :duration_seconds,
       :language,
+      :source,
+      :sermon_upload_id,
+      :source,
+      :sermon_upload_id,
       :speaker_id,
       :published_at
     ])

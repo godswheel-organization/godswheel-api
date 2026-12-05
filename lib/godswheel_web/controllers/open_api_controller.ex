@@ -150,6 +150,264 @@ defmodule GodsWheelWeb.OpenApiController do
             }
           }
         },
+        "/api/v1/admin/sermon-upload-batches" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Initialize sermon upload batch",
+            description:
+              "Creates 1–5 pending sermon uploads and returns upload IDs. Each sermon can reference an existing speaker/category or define a new one inline. Send each actual audio file and optional thumbnail as multipart/form-data to the corresponding Godswheel upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV. Language is currently English only.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  examples: %{
+                    existing_and_new_speakers_and_categories: %{
+                      summary:
+                        "Two sermons: one uses an existing speaker and category; the other creates a speaker and category inline.",
+                      value: %{
+                        sermons: [
+                          %{
+                            metadata: %{
+                              title: "Walking by Faith",
+                              description: "A teaching on trusting God.",
+                              source: "Sunday Service",
+                              speaker: %{
+                                type: "existing",
+                                id: "11111111-1111-4111-8111-111111111111"
+                              },
+                              language: "English",
+                              categories: [
+                                %{
+                                  type: "existing",
+                                  id: "22222222-2222-4222-8222-222222222222"
+                                },
+                                %{
+                                  type: "new",
+                                  name: "Christian Living",
+                                  description: "Practical teachings for everyday Christian life."
+                                }
+                              ],
+                              scriptures: [
+                                %{
+                                  book: "Hebrews",
+                                  chapter: 11,
+                                  start_verse: 1,
+                                  end_verse: 1
+                                }
+                              ],
+                              publication: "draft"
+                            },
+                            audio: %{
+                              filename: "walking-by-faith.mp3",
+                              content_type: "audio/mpeg",
+                              size: 150000000
+                            }
+                          },
+                          %{
+                            metadata: %{
+                              title: "The Power of Prayer",
+                              description: "A teaching on a consistent life of prayer.",
+                              source: "Midweek Service",
+                              speaker: %{
+                                type: "new",
+                                name: "Pastor Daniel Okoro",
+                                description: "A pastor and Bible teacher."
+                              },
+                              language: "English",
+                              categories: [
+                                %{
+                                  type: "existing",
+                                  id: "33333333-3333-4333-8333-333333333333"
+                                },
+                                %{
+                                  type: "new",
+                                  name: "Prayer",
+                                  description: "Sermons focused on prayer and communion with God."
+                                }
+                              ],
+                              scriptures: [
+                                %{
+                                  book: "Philippians",
+                                  chapter: 4,
+                                  start_verse: 6,
+                                  end_verse: 7
+                                }
+                              ],
+                              publication: "draft"
+                            },
+                            audio: %{
+                              filename: "power-of-prayer.mp3",
+                              content_type: "audio/mpeg",
+                              size: 120000000
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  schema: %{
+                    type: "object",
+                    required: ["sermons"],
+                    properties: %{
+                      sermons: %{
+                        type: "array",
+                        minItems: 1,
+                        maxItems: 5,
+                        items: %{
+                          type: "object",
+                          required: ["metadata", "audio"],
+                          properties: %{
+                            metadata: %{
+                              type: "object",
+                              required: ["title", "language", "publication"],
+                              description:
+                                "Provide either speaker or the legacy speaker_id field. Provide either categories or the legacy category_ids field. A new speaker/category is created during batch initialization and remains in the catalogue even if its audio upload later fails.",
+                              properties: %{
+                                title: %{type: "string", maxLength: 200},
+                                description: %{type: "string", maxLength: 1000},
+                                source: %{type: "string"},
+                                speaker: %{
+                                  oneOf: [
+                                    %{
+                                      type: "object",
+                                      required: ["type", "id"],
+                                      properties: %{
+                                        type: %{type: "string", enum: ["existing"]},
+                                        id: %{type: "string", format: "uuid"}
+                                      }
+                                    },
+                                    %{
+                                      type: "object",
+                                      required: ["type", "name"],
+                                      properties: %{
+                                        type: %{type: "string", enum: ["new"]},
+                                        name: %{type: "string", maxLength: 160},
+                                        description: %{type: "string"}
+                                      }
+                                    }
+                                  ]
+                                },
+                                speaker_id: %{type: "string", format: "uuid", deprecated: true},
+                                language: %{type: "string", enum: ["English"]},
+                                categories: %{
+                                  type: "array",
+                                  minItems: 1,
+                                  items: %{
+                                    oneOf: [
+                                      %{
+                                        type: "object",
+                                        required: ["type", "id"],
+                                        properties: %{
+                                          type: %{type: "string", enum: ["existing"]},
+                                          id: %{type: "string", format: "uuid"}
+                                        }
+                                      },
+                                      %{
+                                        type: "object",
+                                        required: ["type", "name"],
+                                        properties: %{
+                                          type: %{type: "string", enum: ["new"]},
+                                          name: %{type: "string", maxLength: 120},
+                                          description: %{type: "string"}
+                                        }
+                                      }
+                                    ]
+                                  }
+                                },
+                                category_ids: %{
+                                  type: "array",
+                                  minItems: 1,
+                                  deprecated: true,
+                                  items: %{type: "string", format: "uuid"}
+                                },
+                                scriptures: %{
+                                  type: "array",
+                                  items: %{
+                                    type: "object",
+                                    required: [
+                                      "book",
+                                      "chapter",
+                                      "start_verse",
+                                      "end_verse"
+                                    ],
+                                    properties: %{
+                                      book: %{type: "string"},
+                                      chapter: %{type: "integer", minimum: 1},
+                                      start_verse: %{type: "integer", minimum: 1},
+                                      end_verse: %{type: "integer", minimum: 1}
+                                    }
+                                  }
+                                },
+                                publication: %{
+                                  type: "string",
+                                  enum: ["draft", "published", "scheduled"]
+                                },
+                                published_at: %{type: "string", format: "date-time"}
+                              }
+                            },
+                            audio: %{
+                              type: "object",
+                              required: ["filename", "content_type", "size"],
+                              properties: %{
+                                filename: %{type: "string"},
+                                content_type: %{
+                                  type: "string",
+                                  enum: ["audio/mpeg", "audio/mp4", "audio/wav"]
+                                },
+                                size: %{type: "integer", minimum: 1}
+                              }
+                            },
+                            thumbnail: %{
+                              type: "object",
+                              required: ["filename", "content_type", "size"],
+                              properties: %{
+                                filename: %{type: "string"},
+                                content_type: %{
+                                  type: "string",
+                                  enum: ["image/jpeg", "image/png", "image/webp"]
+                                },
+                                size: %{type: "integer", minimum: 1}
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            responses: %{
+              "201" => %{description: "Batch initialized with upload IDs."},
+              "422" => response("Invalid batch or metadata.", "ErrorResponse"),
+              "503" => response("Storage or Bible validation unavailable.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/sermon-upload-batches/{batch_id}/sermons/{upload_id}/audio" => %{
+          post: multipart_upload_operation("Upload sermon audio", "Uploads the audio file through Phoenix to the configured object-storage provider.")
+        },
+        "/api/v1/admin/sermon-upload-batches/{batch_id}/sermons/{upload_id}/thumbnail" => %{
+          post: multipart_upload_operation("Upload sermon thumbnail", "Uploads the optional thumbnail through Phoenix to the configured object-storage provider.")
+        },
+        "/api/v1/admin/sermon-upload-batches/{id}/finalize" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Finalize sermon upload batch",
+            description:
+              "Verifies uploaded objects in Tigris and enqueues one independent Oban job per sermon upload.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "202" => %{description: "Batch queued for background processing."},
+              "404" => response("Batch not found.", "ErrorResponse"),
+              "409" => response("One or more uploads are incomplete.", "ErrorResponse")
+            }
+          }
+        },
         "/api/v1/categories" => %{
           get:
             catalogue_operation(
@@ -1219,6 +1477,19 @@ defmodule GodsWheelWeb.OpenApiController do
         }
       },
       responses: responses
+    }
+  end
+
+  defp multipart_upload_operation(summary, description) do
+    %{
+      tags: ["Admin"], summary: summary, description: description,
+      security: [%{BearerAuth: []}],
+      parameters: [
+        %{name: "batch_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}},
+        %{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+      ],
+      requestBody: %{required: true, content: %{"multipart/form-data" => %{schema: %{type: "object", required: ["file"], properties: %{file: %{type: "string", format: "binary"}}}}}},
+      responses: %{"200" => %{description: "File uploaded successfully."}, "404" => response("Upload not found.", "ErrorResponse"), "422" => response("Invalid file upload.", "ErrorResponse")}
     }
   end
 

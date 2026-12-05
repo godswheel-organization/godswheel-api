@@ -42,6 +42,19 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# ExAws 2.7 supports Req as an HTTP client. Use the project's existing Req
+# dependency instead of relying on the optional Hackney default.
+config :ex_aws, http_client: ExAws.Request.Req
+
+# Tigris requires virtual-hosted-style bucket addressing for new buckets.
+config :ex_aws, :s3, virtual_host: true
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"
+
+
+config :godswheel, Oban,
+  repo: GodsWheel.Repo,
+  queues: [sermon_uploads: 5],
+  plugins: [{Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60}]

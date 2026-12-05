@@ -41,6 +41,7 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
       title: sermon.title,
       slug: sermon.slug,
       description: sermon.description,
+      source: sermon.source,
       audio_url: sermon.audio_url,
       thumbnail_url: sermon.thumbnail_url,
       scriptures: Enum.map(sermon.scriptures, &scripture/1),

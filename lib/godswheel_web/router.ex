@@ -87,6 +87,10 @@ defmodule GodsWheelWeb.Router do
     post "/auth/logout", AdminAuthController, :logout
     post "/auth/logout-all", AdminAuthController, :logout_all
     put "/auth/change-password", AdminAuthController, :change_password
+    post "/sermon-upload-batches", Admin.SermonUploadController, :create
+    post "/sermon-upload-batches/:batch_id/sermons/:upload_id/audio", Admin.SermonUploadController, :upload_audio
+    post "/sermon-upload-batches/:batch_id/sermons/:upload_id/thumbnail", Admin.SermonUploadController, :upload_thumbnail
+    post "/sermon-upload-batches/:id/finalize", Admin.SermonUploadController, :finalize
   end
 
   get "/api/v1/openapi.json", GodsWheelWeb.OpenApiController, :spec

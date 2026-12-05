@@ -43,7 +43,7 @@ defmodule GodsWheelWeb.Endpoint do
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+    parsers: [:urlencoded, {:multipart, length: 250_000_000, read_length: 1_000_000, read_timeout: 120_000}, :json],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 

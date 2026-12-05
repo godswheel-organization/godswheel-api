@@ -22,16 +22,92 @@ defmodule GodsWheel.Storage.Tigris do
 
   def playback_url(_object_key), do: {:error, :invalid_audio_key}
 
+  @impl true
+  def upload_file(local_path, object_key, content_type)
+      when is_binary(local_path) and is_binary(content_type) do
+    with {:ok, config} <- storage_config(),
+         {:ok, object_key} <- normalize_object_key(object_key),
+         {:ok, _result} <-
+           ExAws.S3.Upload.stream_file(local_path)
+           |> ExAws.S3.upload(config.bucket, object_key, content_type: content_type)
+           |> ExAws.request(ex_aws_config(config)) do
+      :ok
+    else
+      {:error, :storage_not_configured} = error -> error
+      {:error, reason} -> {:error, {:storage_request_failed, reason}}
+    end
+  rescue
+    error -> {:error, {:storage_request_failed, error}}
+  end
+
+  def upload_file(_, _, _), do: {:error, :invalid_audio_key}
+
+  @impl true
+  def object_exists?(object_key, expected_size)
+      when is_integer(expected_size) and expected_size > 0 do
+    with {:ok, config} <- storage_config(),
+         {:ok, object_key} <- normalize_object_key(object_key) do
+      s3_config = ex_aws_config(config)
+
+      case ExAws.S3.head_object(config.bucket, object_key) |> ExAws.request(s3_config) do
+        {:ok, %{headers: headers}} ->
+          case Enum.find(headers, fn {key, _} -> String.downcase(key) == "content-length" end) do
+            {_, value} ->
+              if value == Integer.to_string(expected_size),
+                do: :ok,
+                else: {:error, :object_size_mismatch}
+
+            nil ->
+              :ok
+          end
+
+        {:error, reason} ->
+          {:error, {:storage_request_failed, reason}}
+      end
+    end
+  rescue
+    error -> {:error, {:storage_request_failed, error}}
+  end
+
+  def object_exists?(_, _), do: {:error, :object_not_found}
+
+  @impl true
+  def delete_object(object_key) when is_binary(object_key) do
+    with {:ok, config} <- storage_config(),
+         {:ok, object_key} <- normalize_object_key(object_key),
+         {:ok, _result} <- ExAws.S3.delete_object(config.bucket, object_key) |> ExAws.request(ex_aws_config(config)) do
+      :ok
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  rescue
+    error -> {:error, error}
+  end
+
+  def delete_object(_object_key), do: {:error, :invalid_audio_key}
+
+  defp ex_aws_config(config) do
+    options = [
+      access_key_id: config.access_key_id,
+      secret_access_key: config.secret_access_key,
+      region: config.region,
+      host: URI.parse(config.endpoint).host,
+      scheme: "https://",
+      virtual_host: true
+    ]
+
+    options =
+      if is_binary(config.session_token) and config.session_token != "" do
+        Keyword.put(options, :security_token, config.session_token)
+      else
+        options
+      end
+
+    ExAws.Config.new(:s3, options)
+  end
+
   defp presigned_url(config, object_key) do
-    s3_config =
-      ExAws.Config.new(:s3,
-        access_key_id: config.access_key_id,
-        secret_access_key: config.secret_access_key,
-        security_token: config.session_token,
-        region: config.region,
-        host: URI.parse(config.endpoint).host,
-        scheme: "https://"
-      )
+    s3_config = ex_aws_config(config)
 
     case ExAws.S3.presigned_url(
            s3_config,
@@ -39,13 +115,13 @@ defmodule GodsWheel.Storage.Tigris do
            config.bucket,
            object_key,
            expires_in: config.url_ttl_seconds,
-           virtual_host: false
+           virtual_host: true
          ) do
       {:ok, url} -> {:ok, url}
-      {:error, _reason} -> {:error, :storage_not_configured}
+      {:error, reason} -> {:error, {:storage_request_failed, reason}}
     end
   rescue
-    _error -> {:error, :storage_not_configured}
+    error -> {:error, {:storage_request_failed, error}}
   end
 
   defp storage_config do

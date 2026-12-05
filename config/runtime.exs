@@ -218,6 +218,20 @@ end
 
 config :godswheel, :storage_adapter, GodsWheel.Storage.Tigris
 
+sermon_upload_cleanup_interval_ms =
+  String.to_integer(System.get_env("SERMON_UPLOAD_CLEANUP_INTERVAL_MS", "3600000"))
+
+sermon_upload_batch_retention_days =
+  String.to_integer(System.get_env("SERMON_UPLOAD_BATCH_RETENTION_DAYS", "7"))
+
+if sermon_upload_cleanup_interval_ms <= 0 or sermon_upload_batch_retention_days <= 0 do
+  raise ArgumentError, "sermon upload cleanup interval and retention must be greater than zero"
+end
+
+config :godswheel,
+  sermon_upload_cleanup_interval_ms: sermon_upload_cleanup_interval_ms,
+  sermon_upload_batch_retention_days: sermon_upload_batch_retention_days
+
 config :godswheel,
   sermon_progress_flush_interval_ms:
     String.to_integer(System.get_env("SERMON_PROGRESS_FLUSH_INTERVAL_MS", "200000"))
@@ -255,3 +269,5 @@ end
 
 config :godswheel, GodsWheelWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+
+config :godswheel, :bible_api_base_url, System.get_env("BIBLE_API_BASE_URL", "https://api.midvash.com/v1/parse")
