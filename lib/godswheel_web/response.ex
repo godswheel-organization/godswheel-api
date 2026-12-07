@@ -35,6 +35,47 @@ defmodule GodsWheelWeb.Response do
     end)
   end
 
+  @doc """
+  Builds a client-facing validation error from a changeset.
+
+  Known association failures receive domain-specific codes and messages. Other
+  validation failures identify the first invalid field and retain all field
+  errors in `details`.
+  """
+  def changeset_error(changeset, fallback_code \\ "validation_error", fallback_message \\ "The submitted data is invalid.") do
+    fields = validation_errors(changeset)
+
+    case first_field_error(fields) do
+      {:speaker_id, _messages} ->
+        {"invalid_speaker", "The specified speaker does not exist.", %{fields: fields}}
+
+      {:category_ids, _messages} ->
+        {"invalid_categories", "One or more category IDs do not exist.", %{fields: fields}}
+
+      {field, messages} ->
+        field_name = field |> Atom.to_string() |> Macro.underscore() |> String.replace("_", " ")
+        reason = messages |> List.first() |> to_string()
+        {fallback_code, "The #{field_name} #{reason}.", %{fields: fields}}
+
+      nil ->
+        {fallback_code, fallback_message, %{fields: fields}}
+    end
+  end
+
+  def send_changeset_error(conn, status, changeset, fallback_code \\ "validation_error", fallback_message \\ "The submitted data is invalid.") do
+    {code, message, details} = changeset_error(changeset, fallback_code, fallback_message)
+    send_error(conn, status, code, message, details)
+  end
+
+  defp first_field_error(fields) do
+    Enum.find_value([:speaker_id, :category_ids], fn field ->
+      case Map.fetch(fields, field) do
+        {:ok, messages} -> {field, messages}
+        :error -> nil
+      end
+    end) || Enum.at(fields, 0)
+  end
+
   def send_success(conn, status, data, meta \\ nil) do
     conn
     |> put_status(status)

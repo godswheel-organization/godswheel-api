@@ -11,7 +11,8 @@ defmodule GodsWheel.Sermons do
     SermonNote,
     SermonProgress,
     Speaker,
-    ProgressBuffer
+    ProgressBuffer,
+    SermonStorageCleanupWorker
   }
 
   @default_limit 20
@@ -233,6 +234,288 @@ defmodule GodsWheel.Sermons do
   end
 
   def get_sermon_audio(_id, _user), do: {:error, :not_found}
+
+  @editable_sermon_fields [
+    :title,
+    :description,
+    :source,
+    :language,
+    :speaker_id,
+    :duration_seconds
+  ]
+
+  def update_sermon(id, attrs) when is_map(attrs) do
+    with {:ok, sermon_id} <- cast_uuid(id),
+         {:ok, attrs} <- normalize_sermon_update(attrs) do
+      result =
+        try do
+          Repo.transaction(fn ->
+            sermon =
+              Repo.one(
+                from sermon in Sermon,
+                  where: sermon.id == ^sermon_id,
+                  lock: "FOR UPDATE"
+              ) || Repo.rollback(:not_found)
+
+            attrs =
+              if is_binary(Map.get(attrs, :title)) do
+                Map.put(attrs, :slug, build_sermon_slug(attrs.title, sermon.id))
+              else
+                attrs
+              end
+
+            changeset = Sermon.changeset(sermon, attrs)
+
+            changeset =
+              if Map.has_key?(attrs, :scriptures) do
+                sermon = Repo.preload(sermon, :scriptures)
+                changeset = Sermon.changeset(sermon, attrs)
+                scriptures = fetch_scriptures!(attrs.scriptures)
+                Ecto.Changeset.put_assoc(changeset, :scriptures, scriptures)
+              else
+                changeset
+              end
+
+            case Repo.update(changeset) do
+              {:ok, updated_sermon} ->
+                if Map.has_key?(attrs, :category_ids) do
+                  replace_sermon_categories!(updated_sermon.id, attrs.category_ids)
+                end
+
+                Repo.preload(updated_sermon, [:speaker, :categories, :scriptures], force: true)
+
+              {:error, changeset} ->
+                Repo.rollback(changeset)
+            end
+          end)
+        rescue
+          error in Postgrex.Error ->
+            if error.postgres[:code] == :foreign_key_violation do
+              {:error, {:invalid_categories, "One or more category IDs do not exist."}}
+            else
+              reraise error, __STACKTRACE__
+            end
+        end
+
+      case result do
+        {:ok, sermon} -> {:ok, sermon}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  def update_sermon(_id, _attrs), do: {:error, :invalid_attributes}
+
+  defp replace_sermon_categories!(sermon_id, category_ids) do
+    # Raw table queries do not carry Ecto schema type information, so UUIDs
+    # must be encoded to PostgreSQL's 16-byte representation explicitly.
+    sermon_id = Ecto.UUID.dump!(sermon_id)
+
+    Repo.delete_all(
+      from category in "sermon_categories",
+        where: field(category, :sermon_id) == ^sermon_id
+    )
+
+    rows =
+      Enum.map(category_ids, fn category_id ->
+        %{sermon_id: sermon_id, category_id: Ecto.UUID.dump!(category_id)}
+      end)
+
+    Repo.insert_all("sermon_categories", rows)
+  end
+
+  def delete_sermons(ids) when is_list(ids) do
+    ids =
+      ids
+      |> MapSet.new()
+      |> MapSet.to_list()
+
+    with true <- ids != [],
+         {:ok, sermon_ids} <- cast_uuid_list(ids) do
+      Repo.transaction(fn ->
+        sermons =
+          Repo.all(
+            from sermon in Sermon,
+              where: sermon.id in ^sermon_ids,
+              lock: "FOR UPDATE"
+          )
+
+        if length(sermons) != length(sermon_ids), do: Repo.rollback(:not_found)
+
+        object_keys =
+          sermons
+          |> Enum.flat_map(&[&1.audio_url, &1.thumbnail_url])
+          |> Enum.filter(&storage_object_key?/1)
+          |> Enum.uniq()
+
+        Repo.update_all(
+          from(sermon in Sermon, where: sermon.id in ^sermon_ids),
+          set: [sermon_upload_id: nil, updated_at: DateTime.utc_now()]
+        )
+
+        {deleted_count, _} =
+          Repo.delete_all(from sermon in Sermon, where: sermon.id in ^sermon_ids)
+
+        if deleted_count != length(sermon_ids), do: Repo.rollback(:delete_failed)
+
+        if object_keys != [] do
+          case %{"object_keys" => object_keys}
+               |> SermonStorageCleanupWorker.new()
+               |> Oban.insert() do
+            {:ok, _job} -> :ok
+            {:error, reason} -> Repo.rollback({:cleanup_enqueue_failed, reason})
+          end
+        end
+
+        %{deleted_count: deleted_count, deleted_ids: sermon_ids}
+      end)
+      |> case do
+        {:ok, result} -> {:ok, result}
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      false -> {:error, :empty_ids}
+      {:error, _} = error -> error
+    end
+  end
+
+  def delete_sermons(_ids), do: {:error, :invalid_ids}
+
+  defp normalize_sermon_update(attrs) do
+    attrs =
+      Enum.reduce(@editable_sermon_fields, %{}, fn field, acc ->
+        key = Atom.to_string(field)
+        if Map.has_key?(attrs, key), do: Map.put(acc, field, attrs[key]), else: acc
+      end)
+      |> maybe_put_from_string(attrs, "category_ids", :category_ids)
+      |> maybe_put_from_string(attrs, "scriptures", :scriptures)
+      |> maybe_put_from_string(attrs, "publication", :publication)
+      |> maybe_put_from_string(attrs, "published_at", :published_at)
+
+    with {:ok, attrs} <- normalize_publication(attrs),
+         {:ok, attrs} <- normalize_category_ids(attrs),
+         {:ok, attrs} <- normalize_scriptures(attrs) do
+      attrs =
+        Map.take(attrs, @editable_sermon_fields ++ [:published_at, :category_ids, :scriptures])
+
+      if map_size(attrs) == 0, do: {:error, :empty_update}, else: {:ok, attrs}
+    end
+  end
+
+  defp maybe_put_from_string(acc, source, key, atom) do
+    if Map.has_key?(source, key), do: Map.put(acc, atom, source[key]), else: acc
+  end
+
+  defp normalize_publication(%{publication: "draft"} = attrs),
+    do: {:ok, attrs |> Map.delete(:publication) |> Map.put(:published_at, nil)}
+
+  defp normalize_publication(%{publication: "published"} = attrs),
+    do: {:ok, attrs |> Map.delete(:publication) |> Map.put(:published_at, DateTime.utc_now())}
+
+  defp normalize_publication(%{publication: "scheduled", published_at: value} = attrs)
+       when is_binary(value) do
+    with {:ok, datetime, _offset} <- DateTime.from_iso8601(value),
+         :gt <- DateTime.compare(datetime, DateTime.utc_now()) do
+      {:ok, Map.put(Map.delete(attrs, :publication), :published_at, datetime)}
+    else
+      _ ->
+        {:error,
+         {:invalid_publication, "scheduled sermons require a future published_at timestamp"}}
+    end
+  end
+
+  defp normalize_publication(%{publication: _}),
+    do: {:error, {:invalid_publication, "must be draft, published, or scheduled"}}
+
+  defp normalize_publication(attrs), do: {:ok, attrs}
+
+  defp normalize_category_ids(attrs) do
+    case Map.fetch(attrs, :category_ids) do
+      :error ->
+        {:ok, attrs}
+
+      {:ok, ids} when is_list(ids) and ids != [] ->
+        with {:ok, ids} <- cast_uuid_list(ids) do
+          {:ok, Map.put(attrs, :category_ids, ids |> MapSet.new() |> MapSet.to_list())}
+        end
+
+      {:ok, _} ->
+        {:error, {:invalid_categories, "category_ids must be a non-empty list of UUIDs"}}
+    end
+  end
+
+  defp normalize_scriptures(attrs) do
+    case Map.fetch(attrs, :scriptures) do
+      :error ->
+        {:ok, attrs}
+
+      {:ok, scriptures} when is_list(scriptures) ->
+        case GodsWheel.Sermons.Bible.ReferenceValidator.validate(scriptures) do
+          :ok -> {:ok, Map.put(attrs, :scriptures, scriptures)}
+          {:error, reason} -> {:error, reason}
+        end
+
+      {:ok, _} ->
+        {:error, {:invalid_scriptures, "scriptures must be a list"}}
+    end
+  end
+
+  defp fetch_scriptures!(references) do
+    Enum.map(references, fn attrs ->
+      attrs = %{
+        book: attrs["book"],
+        chapter: attrs["chapter"],
+        start_verse: attrs["start_verse"],
+        end_verse: attrs["end_verse"]
+      }
+
+      changeset = Scripture.changeset(%Scripture{}, attrs)
+
+      case Repo.insert(changeset,
+             on_conflict: :nothing,
+             conflict_target: [:book, :chapter, :start_verse, :end_verse],
+             returning: true
+           ) do
+        {:ok, scripture} when not is_nil(scripture.id) -> scripture
+        {:ok, _} -> Repo.get_by!(Scripture, attrs)
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  defp cast_uuid_list(ids) do
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, acc} ->
+      case Ecto.UUID.cast(id) do
+        {:ok, uuid} -> {:cont, {:ok, [uuid | acc]}}
+        :error -> {:halt, {:error, :invalid_ids}}
+      end
+    end)
+    |> case do
+      {:ok, ids} -> {:ok, Enum.reverse(ids)}
+      error -> error
+    end
+  end
+
+  defp build_sermon_slug(title, sermon_id) do
+    slug =
+      title
+      |> String.trim()
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9]+/u, "-")
+      |> String.trim("-")
+      |> case do
+        "" -> "sermon"
+        value -> value
+      end
+
+    slug <> "-" <> String.slice(sermon_id, 0, 8)
+  end
+
+  defp storage_object_key?(value) when is_binary(value) do
+    value != "" and not String.starts_with?(value, ["http://", "https://"])
+  end
+
+  defp storage_object_key?(_), do: false
 
   def list_categories(params \\ %{}) do
     with {:ok, pagination} <- pagination(params),

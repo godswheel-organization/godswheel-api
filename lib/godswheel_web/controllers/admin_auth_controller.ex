@@ -43,13 +43,7 @@ defmodule GodsWheelWeb.AdminAuthController do
         json(conn, Response.success(%{message: "Password has been reset successfully."}))
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "validation_error",
-          "The new password does not meet the requirements.",
-          %{fields: Response.validation_errors(changeset)}
-        )
+        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
 
       _ ->
         Response.send_error(
@@ -97,7 +91,7 @@ defmodule GodsWheelWeb.AdminAuthController do
         Response.send_error(conn, :forbidden, "wrong_credentials", "The current password is incorrect.")
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_error(conn, :unprocessable_entity, "validation_error", "The new password does not meet the requirements.", %{fields: Response.validation_errors(changeset)})
+        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
 
       _ ->
         Response.send_error(conn, :server_error, "password_change_failed", "Unable to change your password right now.")

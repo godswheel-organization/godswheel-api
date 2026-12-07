@@ -26,6 +26,137 @@ defmodule GodsWheelWeb.Sermon.SermonController do
     end
   end
 
+  def update(conn, %{"id" => id} = params) do
+    attrs = Map.drop(params, ["id"])
+
+    case Sermons.update_sermon(id, attrs) do
+      {:ok, sermon} ->
+        json(conn, SermonJSON.show(sermon))
+
+      {:error, :not_found} ->
+        Response.send_error(conn, :not_found, "sermon_not_found", "Sermon not found.")
+
+      {:error, :empty_update} ->
+        Response.send_error(
+          conn,
+          :unprocessable_entity,
+          "empty_update",
+          "Provide at least one editable sermon field."
+        )
+
+      {:error, :bible_api_unavailable} ->
+        Response.send_error(
+          conn,
+          :service_unavailable,
+          "bible_api_unavailable",
+          "Scripture validation is temporarily unavailable."
+        )
+
+      {:error, {:invalid_scripture, message}} ->
+        Response.send_error(conn, :unprocessable_entity, "invalid_scripture", message)
+
+      {:error, {:invalid_publication, message}} ->
+        Response.send_error(conn, :unprocessable_entity, "invalid_publication", message)
+
+      {:error, {:invalid_categories, message}} ->
+        Response.send_error(conn, :unprocessable_entity, "invalid_categories", message)
+
+      {:error, :invalid_ids} ->
+        Response.send_error(
+          conn,
+          :unprocessable_entity,
+          "invalid_ids",
+          "The sermon ID or an associated ID is invalid."
+        )
+
+      :error ->
+        Response.send_error(
+          conn,
+          :unprocessable_entity,
+          "invalid_sermon_id",
+          "The sermon ID must be a valid UUID."
+        )
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        Response.send_changeset_error(
+          conn,
+          :unprocessable_entity,
+          changeset,
+          "sermon_update_invalid",
+          "The sermon could not be updated."
+        )
+
+      {:error, :invalid_attributes} ->
+        Response.send_error(conn, :unprocessable_entity, "invalid_sermon_attributes", "The supplied sermon attributes are invalid.")
+
+      {:error, _reason} ->
+        Response.send_error(
+          conn,
+          :internal_server_error,
+          "sermon_update_failed",
+          "The sermon update failed because of an unexpected server error."
+        )
+    end
+  end
+
+  def bulk_delete(conn, %{"sermon_ids" => sermon_ids}) do
+    case Sermons.delete_sermons(sermon_ids) do
+      {:ok, result} ->
+        Response.send_success(conn, :ok, result)
+
+      {:error, :not_found} ->
+        Response.send_error(
+          conn,
+          :not_found,
+          "sermon_not_found",
+          "One or more sermons were not found. No sermons were deleted."
+        )
+
+      {:error, :empty_ids} ->
+        Response.send_error(
+          conn,
+          :unprocessable_entity,
+          "empty_sermon_ids",
+          "Provide at least one sermon ID."
+        )
+
+      {:error, :invalid_ids} ->
+        Response.send_error(
+          conn,
+          :unprocessable_entity,
+          "invalid_sermon_ids",
+          "Every sermon ID must be a valid UUID."
+        )
+
+      {:error, {:cleanup_enqueue_failed, reason}} ->
+        Response.send_error(
+          conn,
+          :service_unavailable,
+          "cleanup_enqueue_failed",
+          "The sermons could not be deleted because storage cleanup could not be scheduled.",
+          %{reason: inspect(reason)}
+        )
+
+      {:error, reason} ->
+        Response.send_error(
+          conn,
+          :internal_server_error,
+          "sermon_delete_failed",
+          "The sermons could not be deleted.",
+          %{reason: inspect(reason)}
+        )
+    end
+  end
+
+  def bulk_delete(conn, _params) do
+    Response.send_error(
+      conn,
+      :unprocessable_entity,
+      "invalid_sermon_ids",
+      "sermon_ids must be a non-empty list of UUIDs."
+    )
+  end
+
   def audio(conn, %{"id" => id}) do
     with {:ok, audio_key} <- Sermons.get_sermon_audio(id, conn.assigns[:current_user]),
          {:ok, playback} <- Storage.playback_url(audio_key) do

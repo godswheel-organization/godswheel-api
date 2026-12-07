@@ -87,6 +87,8 @@ defmodule GodsWheelWeb.Router do
     post "/auth/logout", AdminAuthController, :logout
     post "/auth/logout-all", AdminAuthController, :logout_all
     put "/auth/change-password", AdminAuthController, :change_password
+    patch "/sermons/:id", Sermon.SermonController, :update
+    delete "/sermons/bulk", Sermon.SermonController, :bulk_delete
     post "/sermon-upload-batches", Admin.SermonUploadController, :create
     post "/sermon-upload-batches/:batch_id/sermons/:upload_id/audio", Admin.SermonUploadController, :upload_audio
     post "/sermon-upload-batches/:batch_id/sermons/:upload_id/thumbnail", Admin.SermonUploadController, :upload_thumbnail

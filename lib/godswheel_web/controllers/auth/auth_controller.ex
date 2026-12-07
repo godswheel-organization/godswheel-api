@@ -28,13 +28,7 @@ defmodule GodsWheelWeb.AuthController do
             %{fields: Response.validation_errors(changeset)}
           )
         else
-          Response.send_error(
-            conn,
-            :unprocessable_entity,
-            "validation_error",
-            "The submitted account details are invalid.",
-            %{fields: Response.validation_errors(changeset)}
-          )
+          Response.send_changeset_error(conn, :unprocessable_entity, changeset)
         end
     end
   end
@@ -82,13 +76,7 @@ defmodule GodsWheelWeb.AuthController do
         )
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "validation_error",
-          "The new password does not meet the requirements.",
-          %{fields: Response.validation_errors(changeset)}
-        )
+        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
 
       {:error, _reason} ->
         Response.send_error(

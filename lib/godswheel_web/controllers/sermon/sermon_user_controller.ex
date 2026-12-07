@@ -37,13 +37,7 @@ defmodule GodsWheelWeb.Sermon.SermonUserController do
         sermon_not_found(conn)
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "validation_error",
-          "position_seconds must be a non-negative integer.",
-          %{fields: Response.validation_errors(changeset)}
-        )
+        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_playback_position", "position_seconds must be a non-negative integer.")
     end
   end
 
@@ -108,13 +102,7 @@ defmodule GodsWheelWeb.Sermon.SermonUserController do
         sermon_not_found(conn)
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "validation_error",
-          "The note could not be saved. Check the supplied content.",
-          %{fields: Response.validation_errors(changeset)}
-        )
+        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_sermon_note", "The supplied sermon note is invalid.")
     end
   end
 

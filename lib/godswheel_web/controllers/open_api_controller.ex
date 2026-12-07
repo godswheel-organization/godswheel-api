@@ -150,6 +150,95 @@ defmodule GodsWheelWeb.OpenApiController do
             }
           }
         },
+        "/api/v1/admin/sermons/{id}" => %{
+          patch: %{
+            tags: ["Admin"],
+            summary: "Update a sermon",
+            description:
+              "Updates one sermon. Only supplied fields are changed. category_ids and scriptures replace the sermon’s current associations when supplied. publication accepts draft, published, or scheduled; scheduled requires a future published_at timestamp. Audio and thumbnail replacement are handled separately from metadata updates.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema: object_schema(
+                    %{
+                      title: %{type: "string", maxLength: 200},
+                      description: %{type: "string", maxLength: 1000},
+                      source: %{type: "string"},
+                      language: %{type: "string"},
+                      speaker_id: %{type: "string", format: "uuid"},
+                      duration_seconds: %{type: "integer", minimum: 1},
+                      category_ids: %{type: "array", minItems: 1, items: %{type: "string", format: "uuid"}},
+                      scriptures: %{
+                        type: "array",
+                        items: object_schema(
+                          %{
+                            book: %{type: "string"},
+                            chapter: %{type: "integer", minimum: 1},
+                            start_verse: %{type: "integer", minimum: 1},
+                            end_verse: %{type: "integer", minimum: 1}
+                          },
+                          ["book", "chapter", "start_verse", "end_verse"]
+                        )
+                      },
+                      publication: %{type: "string", enum: ["draft", "published", "scheduled"]},
+                      published_at: %{type: "string", format: "date-time"}
+                    },
+                    []
+                  )
+                }
+              }
+            },
+            responses: %{
+              "200" => response("Updated sermon.", "SermonResponse"),
+              "404" => response("Sermon not found.", "ErrorResponse"),
+              "422" => response("Invalid sermon attributes.", "ErrorResponse"),
+              "503" => response("Scripture validation is unavailable.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/sermons/bulk" => %{
+          delete: %{
+            tags: ["Admin"],
+            summary: "Delete multiple sermons",
+            description:
+              "Deletes all requested sermons in one database transaction. Duplicate IDs are deduplicated. If any unique ID does not exist or the transaction fails, no sermon records are deleted. Tigris audio and thumbnail objects are removed asynchronously by an Oban worker after the transaction commits.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema: object_schema(
+                    %{
+                      sermon_ids: %{
+                        type: "array",
+                        minItems: 1,
+                        items: %{type: "string", format: "uuid"}
+                      }
+                    },
+                    ["sermon_ids"]
+                  ),
+                  example: %{
+                    sermon_ids: [
+                      "11111111-1111-4111-8111-111111111111",
+                      "22222222-2222-4222-8222-222222222222"
+                    ]
+                  }
+                }
+              }
+            },
+            responses: %{
+              "200" => response("Deleted sermon count and IDs.", "BulkSermonDeleteResponse"),
+              "404" => response("One or more sermons were not found; nothing was deleted.", "ErrorResponse"),
+              "422" => response("Invalid sermon IDs.", "ErrorResponse"),
+              "503" => response("Storage cleanup could not be scheduled; nothing was deleted.", "ErrorResponse")
+            }
+          }
+        },
         "/api/v1/admin/sermon-upload-batches" => %{
           post: %{
             tags: ["Admin"],
