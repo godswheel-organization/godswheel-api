@@ -26,6 +26,7 @@ defmodule GodsWheel.Sermons.Category do
     |> validate_length(:name, max: 120)
     |> validate_length(:slug, max: 140)
     |> unique_constraint(:name)
+    |> unique_constraint(:name, name: :categories_normalized_name_index)
     |> unique_constraint(:slug)
   end
 end

@@ -8,6 +8,7 @@ defmodule GodsWheel.Sermons.Speaker do
   schema "speakers" do
     field :name, :string
     field :bio, :string
+    field :affiliation, :string
     field :image_url, :string
 
     has_many :sermons, GodsWheel.Sermons.Sermon
@@ -17,9 +18,11 @@ defmodule GodsWheel.Sermons.Speaker do
 
   def changeset(speaker, attrs) do
     speaker
-    |> cast(attrs, [:name, :bio, :image_url])
+    |> cast(attrs, [:name, :bio, :affiliation, :image_url])
     |> update_change(:name, &String.trim/1)
+    |> update_change(:affiliation, &String.trim/1)
     |> validate_required([:name])
     |> validate_length(:name, max: 160)
+    |> validate_length(:affiliation, max: 200)
   end
 end

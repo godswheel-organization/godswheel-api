@@ -244,7 +244,7 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Admin"],
             summary: "Initialize sermon upload batch",
             description:
-              "Creates 1–5 pending sermon uploads and returns upload IDs. Each sermon can reference an existing speaker/category or define a new one inline. Send each actual audio file and optional thumbnail as multipart/form-data to the corresponding Godswheel upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV. Language is currently English only.",
+              "Creates 1–5 pending sermon uploads and returns upload IDs. Each sermon can reference an existing speaker/category or define a new one inline. Send each actual audio file and optional thumbnail as multipart/form-data to the corresponding Godswheel upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file). The size values declared in this request must not exceed these limits. Language is currently English only.",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
@@ -444,7 +444,7 @@ defmodule GodsWheelWeb.OpenApiController do
                                   type: "string",
                                   enum: ["audio/mpeg", "audio/mp4", "audio/wav"]
                                 },
-                                size: %{type: "integer", minimum: 1}
+                                size: %{type: "integer", minimum: 1, maximum: 157286400, description: "Audio file size in bytes; maximum 150 MB (157,286,400 bytes)."}
                               }
                             },
                             thumbnail: %{
@@ -456,7 +456,7 @@ defmodule GodsWheelWeb.OpenApiController do
                                   type: "string",
                                   enum: ["image/jpeg", "image/png", "image/webp"]
                                 },
-                                size: %{type: "integer", minimum: 1}
+                                size: %{type: "integer", minimum: 1, maximum: 5242880, description: "Thumbnail file size in bytes; maximum 5 MB (5,242,880 bytes)."}
                               }
                             }
                           }
@@ -475,10 +475,10 @@ defmodule GodsWheelWeb.OpenApiController do
           }
         },
         "/api/v1/admin/sermon-upload-batches/{batch_id}/sermons/{upload_id}/audio" => %{
-          post: multipart_upload_operation("Upload sermon audio", "Uploads the audio file through Phoenix to the configured object-storage provider.")
+          post: multipart_upload_operation("Upload sermon audio", "Uploads an MP3, M4A or WAV file through Phoenix to the configured object-storage provider. Maximum file size: 150 MB (157,286,400 bytes).", 157286400)
         },
         "/api/v1/admin/sermon-upload-batches/{batch_id}/sermons/{upload_id}/thumbnail" => %{
-          post: multipart_upload_operation("Upload sermon thumbnail", "Uploads the optional thumbnail through Phoenix to the configured object-storage provider.")
+          post: multipart_upload_operation("Upload sermon thumbnail", "Uploads an optional JPEG, PNG or WebP thumbnail through Phoenix to the configured object-storage provider. Maximum file size: 5 MB (5,242,880 bytes).", 5242880)
         },
         "/api/v1/admin/sermon-upload-batches/{id}/finalize" => %{
           post: %{
@@ -516,6 +516,20 @@ defmodule GodsWheelWeb.OpenApiController do
               ["search", "page", "limit"],
               "SpeakerListResponse"
             )
+        },
+        "/api/v1/admin/categories" => %{
+          post: catalogue_write_operation("Categories", "Create category", "CategoryInput", "CategoryResourceResponse")
+        },
+        "/api/v1/admin/categories/{id}" => %{
+          patch: catalogue_write_operation("Categories", "Update category", "CategoryPatchInput", "CategoryResourceResponse", true),
+          delete: catalogue_delete_operation("Categories", "Delete category")
+        },
+        "/api/v1/admin/speakers" => %{
+          post: catalogue_write_operation("Speakers", "Create speaker", "SpeakerInput", "SpeakerResourceResponse")
+        },
+        "/api/v1/admin/speakers/{id}" => %{
+          patch: catalogue_write_operation("Speakers", "Update speaker", "SpeakerPatchInput", "SpeakerResourceResponse", true),
+          delete: catalogue_delete_operation("Speakers", "Delete speaker")
         },
         "/api/v1/sermons/{id}/progress" => %{
           get: %{
@@ -1192,10 +1206,19 @@ defmodule GodsWheelWeb.OpenApiController do
                 id: %{type: "string", format: "uuid"},
                 name: string_schema("Speaker name"),
                 bio: string_schema("Speaker biography"),
+                affiliation: string_schema("Speaker affiliation"),
                 imageUrl: string_schema("Speaker image URL")
               },
               ["id", "name"]
             ),
+          CategoryInput:
+            object_schema(%{name: string_schema("Category name"), description: string_schema("Category description"), slug: string_schema("Optional category slug; generated from name when omitted")}, ["name"]),
+          SpeakerInput:
+            object_schema(%{name: string_schema("Speaker name; duplicate names are allowed"), bio: string_schema("Speaker biography"), affiliation: string_schema("Optional church, ministry, or organization"), imageUrl: string_schema("Speaker image URL")}, ["name"]),
+          CategoryPatchInput:
+            object_schema(%{name: string_schema("Category name"), description: string_schema("Category description"), slug: string_schema("Category slug")}, []),
+          SpeakerPatchInput:
+            object_schema(%{name: string_schema("Speaker name; duplicate names are allowed"), bio: string_schema("Speaker biography"), affiliation: string_schema("Optional church, ministry, or organization"), imageUrl: string_schema("Speaker image URL")}, []),
           SermonSummary:
             object_schema(
               %{
@@ -1292,6 +1315,10 @@ defmodule GodsWheelWeb.OpenApiController do
               },
               ["success", "data", "meta"]
             ),
+          CategoryResourceResponse:
+            object_schema(%{success: %{type: "boolean", enum: [true]}, data: ref_schema("Category")}, ["success", "data"]),
+          SpeakerResourceResponse:
+            object_schema(%{success: %{type: "boolean", enum: [true]}, data: ref_schema("Speaker")}, ["success", "data"]),
           HealthResponse:
             object_schema(
               %{
@@ -1466,6 +1493,32 @@ defmodule GodsWheelWeb.OpenApiController do
     }
   end
 
+  defp catalogue_write_operation(tag, summary, schema, response_schema, patch? \\ false) do
+    %{
+      tags: [tag], summary: summary, security: [%{BearerAuth: []}],
+      requestBody: %{required: true, content: %{"application/json" => %{schema: ref_schema(schema)}}},
+      responses: %{
+        (if patch?, do: "200", else: "201") => response("Catalogue record saved.", response_schema),
+        "401" => response("Authentication required.", "ErrorResponse"),
+        "403" => response("Administrator access required.", "ErrorResponse"),
+        "422" => response("The supplied fields are invalid.", "ErrorResponse"),
+        "409" => response("A conflicting catalogue record exists.", "ErrorResponse")
+      }
+    }
+  end
+
+  defp catalogue_id_operation(tag, summary, response_schema) do
+    %{tags: [tag], summary: summary, security: [%{BearerAuth: []}],
+      parameters: [%{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
+      responses: %{"200" => response("Catalogue record.", response_schema), "404" => response("Record not found.", "ErrorResponse"), "401" => response("Authentication required.", "ErrorResponse"), "403" => response("Administrator access required.", "ErrorResponse")}}
+  end
+
+  defp catalogue_delete_operation(tag, summary) do
+    %{tags: [tag], summary: summary, security: [%{BearerAuth: []}],
+      parameters: [%{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
+      responses: %{"200" => %{description: "Record deleted."}, "404" => response("Record not found.", "ErrorResponse"), "409" => response("Record is assigned to sermons and cannot be deleted.", "ErrorResponse"), "401" => response("Authentication required.", "ErrorResponse"), "403" => response("Administrator access required.", "ErrorResponse")}}
+  end
+
   defp catalogue_operation(tag, summary, description, parameter_names, response_schema) do
     %{
       tags: [tag],
@@ -1569,7 +1622,7 @@ defmodule GodsWheelWeb.OpenApiController do
     }
   end
 
-  defp multipart_upload_operation(summary, description) do
+  defp multipart_upload_operation(summary, description, max_size) do
     %{
       tags: ["Admin"], summary: summary, description: description,
       security: [%{BearerAuth: []}],
@@ -1577,7 +1630,7 @@ defmodule GodsWheelWeb.OpenApiController do
         %{name: "batch_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}},
         %{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
       ],
-      requestBody: %{required: true, content: %{"multipart/form-data" => %{schema: %{type: "object", required: ["file"], properties: %{file: %{type: "string", format: "binary"}}}}}},
+      requestBody: %{required: true, content: %{"multipart/form-data" => %{schema: %{type: "object", required: ["file"], properties: %{file: %{type: "string", format: "binary", description: "Maximum file size: #{div(max_size, 1_048_576)} MB (#{max_size} bytes)."}}}}}},
       responses: %{"200" => %{description: "File uploaded successfully."}, "404" => response("Upload not found.", "ErrorResponse"), "422" => response("Invalid file upload.", "ErrorResponse")}
     }
   end

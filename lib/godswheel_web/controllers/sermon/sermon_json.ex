@@ -22,6 +22,9 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
     )
   end
 
+  def category_resource(category), do: GodsWheelWeb.Response.success(category(category))
+  def speaker_resource(speaker), do: GodsWheelWeb.Response.success(speaker(speaker))
+
   defp sermon_summary(sermon) do
     %{
       id: sermon.id,
@@ -94,7 +97,8 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
   defp speaker_summary(speaker) do
     %{
       id: speaker.id,
-      name: speaker.name
+      name: speaker.name,
+      affiliation: speaker.affiliation
     }
   end
 
@@ -103,6 +107,7 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
       id: speaker.id,
       name: speaker.name,
       bio: speaker.bio,
+      affiliation: speaker.affiliation,
       image_url: speaker.image_url
     }
   end

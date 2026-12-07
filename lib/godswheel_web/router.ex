@@ -82,6 +82,14 @@ defmodule GodsWheelWeb.Router do
     pipe_through [:api, :authenticated_api, :admin_api]
 
     get "/auth/me", AdminAuthController, :me
+    post "/categories", Admin.CategoryController, :create
+    patch "/categories/:id", Admin.CategoryController, :update
+    delete "/categories/:id", Admin.CategoryController, :delete
+    get "/speakers", Admin.SpeakerController, :index
+    post "/speakers", Admin.SpeakerController, :create
+    get "/speakers/:id", Admin.SpeakerController, :show
+    patch "/speakers/:id", Admin.SpeakerController, :update
+    delete "/speakers/:id", Admin.SpeakerController, :delete
     get "/dashboard/overview", Admin.DashboardController, :overview
     get "/dashboard/listening-activity", Admin.DashboardController, :listening_activity
     post "/auth/logout", AdminAuthController, :logout

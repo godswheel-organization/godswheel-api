@@ -144,7 +144,7 @@ defmodule GodsWheel.Sermons do
   defp all_sermons_query do
     speaker_query =
       from speaker in Speaker,
-        select: struct(speaker, [:id, :name])
+        select: struct(speaker, [:id, :name, :affiliation])
 
     category_query =
       from category in Category,
@@ -158,7 +158,7 @@ defmodule GodsWheel.Sermons do
   defp published_sermons_query do
     speaker_query =
       from speaker in Speaker,
-        select: struct(speaker, [:id, :name])
+        select: struct(speaker, [:id, :name, :affiliation])
 
     category_query =
       from category in Category,
@@ -519,14 +519,15 @@ defmodule GodsWheel.Sermons do
 
   def list_categories(params \\ %{}) do
     with {:ok, pagination} <- pagination(params),
-         {:ok, search} <- optional_string(params, "search") do
-      query = from(category in Category)
-      query = apply_name_search(query, search)
+         {:ok, search} <- optional_string(params, "search"),
+         {:ok, sort} <- catalogue_sort(params),
+         {:ok, order} <- catalogue_order(params) do
+      query = from(category in Category) |> apply_name_search(search)
       total_entries = Repo.aggregate(query, :count, :id)
 
       entries =
         query
-        |> order_by([category], asc: category.name, asc: category.id)
+        |> order_catalogue(sort, order, :category)
         |> limit(^pagination.limit)
         |> offset(^((pagination.page - 1) * pagination.limit))
         |> Repo.all()
@@ -537,14 +538,17 @@ defmodule GodsWheel.Sermons do
 
   def list_speakers(params \\ %{}) do
     with {:ok, pagination} <- pagination(params),
-         {:ok, search} <- optional_string(params, "search") do
-      query = from(speaker in Speaker)
-      query = apply_name_search(query, search)
+         {:ok, search} <- optional_string(params, "search"),
+         {:ok, affiliation} <- optional_string(params, "affiliation"),
+         {:ok, sort} <- catalogue_sort(params),
+         {:ok, order} <- catalogue_order(params) do
+      query = from(speaker in Speaker) |> apply_name_search(search)
+      query = if affiliation, do: where(query, [speaker], ilike(speaker.affiliation, ^"%#{affiliation}%")), else: query
       total_entries = Repo.aggregate(query, :count, :id)
 
       entries =
         query
-        |> order_by([speaker], asc: speaker.name, asc: speaker.id)
+        |> order_catalogue(sort, order, :speaker)
         |> limit(^pagination.limit)
         |> offset(^((pagination.page - 1) * pagination.limit))
         |> Repo.all()
@@ -552,6 +556,94 @@ defmodule GodsWheel.Sermons do
       {:ok, %{entries: entries, meta: pagination_meta(pagination, total_entries)}}
     end
   end
+
+  def get_category(id), do: get_catalogue_record(Category, id)
+  def get_speaker(id), do: get_catalogue_record(Speaker, id)
+
+  def create_category(attrs) do
+    attrs = stringify_keys(attrs)
+    name = attrs["name"] || ""
+    attrs = Map.put_new(attrs, "slug", category_slug(name))
+    %Category{} |> Category.changeset(attrs) |> Repo.insert()
+  end
+
+  def update_category(id, attrs) do
+    with {:ok, category} <- get_category(id) do
+      attrs = stringify_keys(attrs)
+      attrs = if Map.has_key?(attrs, "name") and not Map.has_key?(attrs, "slug"), do: Map.put(attrs, "slug", category_slug(attrs["name"])), else: attrs
+      category |> Category.changeset(attrs) |> Repo.update()
+    end
+  end
+
+  def delete_category(id) do
+    with {:ok, category} <- get_category(id) do
+      if Repo.exists?(from association in "sermon_categories", where: field(association, :category_id) == ^category.id) do
+        {:error, :in_use}
+      else
+        Repo.delete(category)
+      end
+    end
+  end
+
+  def create_speaker(attrs), do: %Speaker{} |> Speaker.changeset(attrs) |> Repo.insert()
+
+  def update_speaker(id, attrs) do
+    with {:ok, speaker} <- get_speaker(id) do
+      speaker |> Speaker.changeset(attrs) |> Repo.update()
+    end
+  end
+
+  def delete_speaker(id) do
+    with {:ok, speaker} <- get_speaker(id) do
+      if Repo.exists?(from sermon in Sermon, where: sermon.speaker_id == ^speaker.id) do
+        {:error, :in_use}
+      else
+        Repo.delete(speaker)
+      end
+    end
+  end
+
+  defp get_catalogue_record(schema, id) do
+    with {:ok, uuid} <- cast_uuid(id) do
+      case Repo.get(schema, uuid) do
+        nil -> {:error, :not_found}
+        record -> {:ok, record}
+      end
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp catalogue_sort(params) do
+    case params["sort"] do
+      nil -> {:ok, "name"}
+      value when value in ["name", "created_at", "updated_at"] -> {:ok, value}
+      _ -> {:error, {:invalid_filter, "sort", "must be name, created_at, or updated_at"}}
+    end
+  end
+
+  defp catalogue_order(params) do
+    case params["order"] do
+      nil -> {:ok, "asc"}
+      value when value in ["asc", "desc"] -> {:ok, value}
+      _ -> {:error, {:invalid_filter, "order", "must be asc or desc"}}
+    end
+  end
+
+  defp order_catalogue(query, sort, order, _kind) do
+    direction = if order == "desc", do: :desc, else: :asc
+    sort_field = String.to_existing_atom(sort)
+    order_by(query, [record], [{^direction, field(record, ^sort_field)}, asc: record.id])
+  end
+
+  defp category_slug(name) do
+    slug = name |> to_string() |> String.trim() |> String.downcase() |> String.replace(~r/[^a-z0-9]+/u, "-") |> String.trim("-")
+    if slug == "", do: "category", else: slug
+  end
+
+  defp stringify_keys(attrs) when is_map(attrs), do: Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
+  defp stringify_keys(attrs), do: attrs
+
 
   defp sermon_filters(params) do
     with {:ok, search} <- optional_string(params, "search"),
