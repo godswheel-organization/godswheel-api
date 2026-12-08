@@ -7,7 +7,7 @@ defmodule GodsWheel.Storage.Tigris do
   @max_url_ttl_seconds 604_800
 
   @impl true
-  def playback_url(object_key) when is_binary(object_key) do
+  def retrieval_url(object_key) when is_binary(object_key) do
     with {:ok, config} <- storage_config(),
          {:ok, object_key} <- normalize_object_key(object_key),
          {:ok, url} <- presigned_url(config, object_key) do
@@ -20,7 +20,7 @@ defmodule GodsWheel.Storage.Tigris do
     end
   end
 
-  def playback_url(_object_key), do: {:error, :invalid_audio_key}
+  def retrieval_url(_object_key), do: {:error, :invalid_object_key}
 
   @impl true
   def upload_file(local_path, object_key, content_type)
@@ -40,7 +40,7 @@ defmodule GodsWheel.Storage.Tigris do
     error -> {:error, {:storage_request_failed, error}}
   end
 
-  def upload_file(_, _, _), do: {:error, :invalid_audio_key}
+  def upload_file(_, _, _), do: {:error, :invalid_object_key}
 
   @impl true
   def object_exists?(object_key, expected_size)
@@ -84,7 +84,7 @@ defmodule GodsWheel.Storage.Tigris do
     error -> {:error, error}
   end
 
-  def delete_object(_object_key), do: {:error, :invalid_audio_key}
+  def delete_object(_object_key), do: {:error, :invalid_object_key}
 
   defp ex_aws_config(config) do
     options = [
@@ -174,13 +174,13 @@ defmodule GodsWheel.Storage.Tigris do
 
     cond do
       key == "" ->
-        {:error, :invalid_audio_key}
+        {:error, :invalid_object_key}
 
       String.starts_with?(key, "/") or String.contains?(key, "://") ->
-        {:error, :invalid_audio_key}
+        {:error, :invalid_object_key}
 
       String.contains?(key, ["\\", "\0"]) ->
-        {:error, :invalid_audio_key}
+        {:error, :invalid_object_key}
 
       true ->
         {:ok, key}

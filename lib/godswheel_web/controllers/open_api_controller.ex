@@ -135,9 +135,9 @@ defmodule GodsWheelWeb.OpenApiController do
                             object_schema(
                               %{
                                 url: %{type: "string", format: "uri"},
-                                expiresAt: %{type: "string", format: "date-time"}
+                                expiresAt: %{type: ["string", "null"], format: "date-time"}
                               },
-                              ["url", "expiresAt"]
+                              ["url"]
                             )
                         },
                         ["success", "data"]
@@ -147,6 +147,45 @@ defmodule GodsWheelWeb.OpenApiController do
               },
               "404" => response("Sermon or audio not found.", "ErrorResponse"),
               "503" => response("Audio storage is unavailable.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/sermons/{id}/thumbnail" => %{
+          get: %{
+            tags: ["Sermons"],
+            summary: "Retrieve sermon thumbnail",
+            description:
+              "Public endpoint. Anonymous callers and ordinary users can retrieve thumbnails for published sermons. Administrators supplying a valid bearer token can retrieve thumbnails for any sermon, including drafts and scheduled sermons. Missing, invalid, expired, or revoked tokens are treated as anonymous. Returns the original HTTP(S) URL when the thumbnail is externally hosted, or a short-lived presigned URL when it is stored in the configured private object-storage provider.",
+            security: [%{}, %{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => %{
+                description:
+                  "The thumbnail URL and its expiration timestamp. expiresAt is null for an existing external URL.",
+                content: %{
+                  "application/json" => %{
+                    schema:
+                      object_schema(
+                        %{
+                          success: %{type: "boolean", enum: [true]},
+                          data:
+                            object_schema(
+                              %{
+                                url: %{type: "string", format: "uri"},
+                                expiresAt: %{type: ["string", "null"], format: "date-time"}
+                              },
+                              ["url"]
+                            )
+                        },
+                        ["success", "data"]
+                      )
+                  }
+                }
+              },
+              "404" => response("Sermon or thumbnail not found.", "ErrorResponse"),
+              "503" => response("Thumbnail storage is unavailable.", "ErrorResponse")
             }
           }
         },
@@ -1505,12 +1544,6 @@ defmodule GodsWheelWeb.OpenApiController do
         "409" => response("A conflicting catalogue record exists.", "ErrorResponse")
       }
     }
-  end
-
-  defp catalogue_id_operation(tag, summary, response_schema) do
-    %{tags: [tag], summary: summary, security: [%{BearerAuth: []}],
-      parameters: [%{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
-      responses: %{"200" => response("Catalogue record.", response_schema), "404" => response("Record not found.", "ErrorResponse"), "401" => response("Authentication required.", "ErrorResponse"), "403" => response("Administrator access required.", "ErrorResponse")}}
   end
 
   defp catalogue_delete_operation(tag, summary) do

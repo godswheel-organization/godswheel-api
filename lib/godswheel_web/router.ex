@@ -51,6 +51,7 @@ defmodule GodsWheelWeb.Router do
     get "/sermons", Sermon.SermonController, :index
     get "/sermons/:id", Sermon.SermonController, :show
     get "/sermons/:id/audio", Sermon.SermonController, :audio
+    get "/sermons/:id/thumbnail", Sermon.SermonController, :thumbnail
   end
 
   scope "/api/v1", GodsWheelWeb do

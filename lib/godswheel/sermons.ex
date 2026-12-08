@@ -218,22 +218,51 @@ defmodule GodsWheel.Sermons do
     case Repo.one(
            from(sermon in sermon_visibility_query(user),
              where: sermon.id == ^id,
-             select: sermon.audio_url
+             select: {sermon.id, sermon.audio_url}
            )
          ) do
       nil ->
         {:error, :not_found}
 
-      audio_key when is_binary(audio_key) ->
+      {_sermon_id, audio_key} when is_binary(audio_key) ->
         if String.trim(audio_key) == "" do
           {:error, :audio_not_found}
         else
           {:ok, audio_key}
         end
+
+      {_sermon_id, nil} ->
+        {:error, :audio_not_found}
     end
   end
 
   def get_sermon_audio(_id, _user), do: {:error, :not_found}
+
+  def get_sermon_thumbnail(id, user \\ nil)
+
+  def get_sermon_thumbnail(id, user) when is_binary(id) do
+    case Repo.one(
+           from(sermon in sermon_visibility_query(user),
+             where: sermon.id == ^id,
+             select: {sermon.id, sermon.thumbnail_url}
+           )
+         ) do
+      nil ->
+        {:error, :not_found}
+
+      {_sermon_id, thumbnail_key} when is_binary(thumbnail_key) ->
+        if String.trim(thumbnail_key) == "" do
+          {:error, :thumbnail_not_found}
+        else
+          {:ok, thumbnail_key}
+        end
+
+      {_sermon_id, nil} ->
+        {:error, :thumbnail_not_found}
+    end
+  end
+
+  def get_sermon_thumbnail(_id, _user), do: {:error, :not_found}
 
   @editable_sermon_fields [
     :title,
