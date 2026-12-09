@@ -16,7 +16,12 @@ defmodule GodsWheel.Sermons.UploadBatchCleanup do
   @impl true
   def init(_opts) do
     schedule_cleanup()
-    {:ok, %{interval_ms: Application.get_env(:godswheel, :sermon_upload_cleanup_interval_ms, @default_interval_ms)}}
+
+    {:ok,
+     %{
+       interval_ms:
+         Application.get_env(:godswheel, :sermon_upload_cleanup_interval_ms, @default_interval_ms)
+     }}
   end
 
   @impl true
@@ -27,7 +32,13 @@ defmodule GodsWheel.Sermons.UploadBatchCleanup do
   end
 
   defp cleanup_abandoned_batches do
-    retention_days = Application.get_env(:godswheel, :sermon_upload_batch_retention_days, @default_retention_days)
+    retention_days =
+      Application.get_env(
+        :godswheel,
+        :sermon_upload_batch_retention_days,
+        @default_retention_days
+      )
+
     cutoff = DateTime.add(DateTime.utc_now(), -retention_days * 86_400, :second)
 
     from(batch in SermonUploadBatch,
@@ -45,7 +56,9 @@ defmodule GodsWheel.Sermons.UploadBatchCleanup do
   defp claim_and_cleanup(batch_id) do
     claimed =
       Repo.update_all(
-        from(batch in SermonUploadBatch, where: batch.id == ^batch_id and batch.status == "pending"),
+        from(batch in SermonUploadBatch,
+          where: batch.id == ^batch_id and batch.status == "pending"
+        ),
         set: [status: "deleting", updated_at: DateTime.utc_now()]
       )
 
@@ -63,7 +76,11 @@ defmodule GodsWheel.Sermons.UploadBatchCleanup do
       end)
 
     if Enum.all?(results, &(&1 == :ok)) do
-      Repo.delete_all(from(batch in SermonUploadBatch, where: batch.id == ^batch_id and batch.status == "deleting"))
+      Repo.delete_all(
+        from(batch in SermonUploadBatch,
+          where: batch.id == ^batch_id and batch.status == "deleting"
+        )
+      )
     end
   end
 

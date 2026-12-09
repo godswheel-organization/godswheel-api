@@ -42,7 +42,11 @@ defmodule GodsWheelWeb.Response do
   validation failures identify the first invalid field and retain all field
   errors in `details`.
   """
-  def changeset_error(changeset, fallback_code \\ "validation_error", fallback_message \\ "The submitted data is invalid.") do
+  def changeset_error(
+        changeset,
+        fallback_code \\ "validation_error",
+        fallback_message \\ "The submitted data is invalid."
+      ) do
     fields = validation_errors(changeset)
 
     case first_field_error(fields) do
@@ -62,7 +66,13 @@ defmodule GodsWheelWeb.Response do
     end
   end
 
-  def send_changeset_error(conn, status, changeset, fallback_code \\ "validation_error", fallback_message \\ "The submitted data is invalid.") do
+  def send_changeset_error(
+        conn,
+        status,
+        changeset,
+        fallback_code \\ "validation_error",
+        fallback_message \\ "The submitted data is invalid."
+      ) do
     {code, message, details} = changeset_error(changeset, fallback_code, fallback_message)
     send_error(conn, status, code, message, details)
   end

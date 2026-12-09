@@ -103,7 +103,10 @@ defmodule GodsWheel.Sermons.PlaybackAnalyticsBuffer do
             {:reply, {:ok, session}, %{state | buffer: buffer}}
 
           {:error, reason} ->
-            Logger.error("Could not update playback analytics journal after flush: #{inspect(reason)}")
+            Logger.error(
+              "Could not update playback analytics journal after flush: #{inspect(reason)}"
+            )
+
             {:reply, {:error, :journal_write_failed}, state}
         end
 

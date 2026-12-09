@@ -47,18 +47,156 @@ defmodule GodsWheelWeb.OpenApiController do
       tags: [
         %{name: "Health", description: "Service health checks"},
         %{name: "Authentication", description: "Account registration and authentication"},
-        %{name: "Admin", description: "Administrator authentication and administrative operations"},
+        %{
+          name: "Admin",
+          description: "Administrator authentication and administrative operations"
+        },
         %{name: "Sermons", description: "Public sermon discovery and catalogue"},
         %{name: "Categories", description: "Public sermon categories"},
         %{name: "Speakers", description: "Public sermon speakers"},
         %{name: "Legal", description: "Public legal documents"}
       ],
       paths: %{
+        "/api/v1/sermons/{sermon_id}/reports" => %{
+          post: %{
+            tags: ["Sermons"],
+            summary: "Report a sermon",
+            description:
+              "Allows an authenticated user to submit one report per sermon. Only published sermons can be reported.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{
+                name: "sermon_id",
+                in: "path",
+                required: true,
+                schema: %{type: "string", format: "uuid"}
+              }
+            ],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema:
+                    object_schema(
+                      %{
+                        description:
+                          string_schema("Details explaining the issue.",
+                            minLength: 5,
+                            maxLength: 5000
+                          )
+                      },
+                      ["description"]
+                    )
+                }
+              }
+            },
+            responses: %{
+              "201" => %{description: "Report submitted."},
+              "404" => response("Published sermon not found.", "ErrorResponse"),
+              "409" =>
+                response(
+                  "The authenticated user has already reported this sermon.",
+                  "ErrorResponse"
+                ),
+              "422" => response("Invalid report description or sermon ID.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/sermon-reports" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "List sermon reports",
+            description:
+              "Returns non-deleted reports, newest first. Supports status, sermon_id, user_id, page, and page_size filters.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{
+                name: "status",
+                in: "query",
+                schema: %{
+                  type: "string",
+                  enum: ["pending", "under_review", "resolved", "dismissed"]
+                }
+              },
+              %{name: "sermon_id", in: "query", schema: %{type: "string", format: "uuid"}},
+              %{name: "user_id", in: "query", schema: %{type: "string", format: "uuid"}},
+              %{name: "page", in: "query", schema: %{type: "integer", minimum: 1}},
+              %{
+                name: "page_size",
+                in: "query",
+                schema: %{type: "integer", minimum: 1, maximum: 100}
+              }
+            ],
+            responses: %{
+              "200" => %{description: "Paginated sermon reports."},
+              "422" => response("Invalid filters or pagination.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/sermon-reports/{id}" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "Get sermon report",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => %{description: "Sermon report details."},
+              "404" => response("Report not found.", "ErrorResponse")
+            }
+          },
+          patch: %{
+            tags: ["Admin"],
+            summary: "Update sermon report status",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema:
+                    object_schema(
+                      %{
+                        status: %{
+                          type: "string",
+                          enum: ["pending", "under_review", "resolved", "dismissed"]
+                        }
+                      },
+                      ["status"]
+                    )
+                }
+              }
+            },
+            responses: %{
+              "200" => %{description: "Updated sermon report."},
+              "404" => response("Report not found.", "ErrorResponse"),
+              "422" => response("Invalid status.", "ErrorResponse")
+            }
+          },
+          delete: %{
+            tags: ["Admin"],
+            summary: "Soft-delete sermon report",
+            description:
+              "Sets deleted_at; the report row and its unique user/sermon constraint remain preserved.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => %{description: "Report soft-deleted."},
+              "404" => response("Report not found.", "ErrorResponse")
+            }
+          }
+        },
         "/api/v1/legal/terms" => %{
           get: %{
             tags: ["Legal"],
             summary: "Get terms and agreement",
-            description: "Returns the current Terms & Agreement document as Markdown. This endpoint is public and does not require authentication.",
+            description:
+              "Returns the current Terms & Agreement document as Markdown. This endpoint is public and does not require authentication.",
             responses: %{
               "200" => response("Terms & Agreement document.", "LegalDocumentResponse"),
               "500" => response("The document is currently unavailable.", "ErrorResponse")
@@ -69,7 +207,8 @@ defmodule GodsWheelWeb.OpenApiController do
           get: %{
             tags: ["Legal"],
             summary: "Get privacy policy",
-            description: "Returns the current Privacy Policy document as Markdown. This endpoint is public and does not require authentication.",
+            description:
+              "Returns the current Privacy Policy document as Markdown. This endpoint is public and does not require authentication.",
             responses: %{
               "200" => response("Privacy Policy document.", "LegalDocumentResponse"),
               "500" => response("The document is currently unavailable.", "ErrorResponse")
@@ -102,7 +241,8 @@ defmodule GodsWheelWeb.OpenApiController do
           get: %{
             tags: ["Sermons"],
             summary: "Get sermon",
-            description: "Public endpoint. Anonymous callers and ordinary users can retrieve published sermons. Administrators supplying a valid bearer token can retrieve any sermon, including drafts and scheduled sermons. Missing, invalid, expired, or revoked tokens are treated as anonymous.",
+            description:
+              "Public endpoint. Anonymous callers and ordinary users can retrieve published sermons. Administrators supplying a valid bearer token can retrieve any sermon, including drafts and scheduled sermons. Missing, invalid, expired, or revoked tokens are treated as anonymous.",
             security: [%{}, %{BearerAuth: []}],
             parameters: [
               %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
@@ -204,32 +344,38 @@ defmodule GodsWheelWeb.OpenApiController do
               required: true,
               content: %{
                 "application/json" => %{
-                  schema: object_schema(
-                    %{
-                      title: %{type: "string", maxLength: 200},
-                      description: %{type: "string", maxLength: 1000},
-                      source: %{type: "string"},
-                      language: %{type: "string"},
-                      speaker_id: %{type: "string", format: "uuid"},
-                      duration_seconds: %{type: "integer", minimum: 1},
-                      category_ids: %{type: "array", minItems: 1, items: %{type: "string", format: "uuid"}},
-                      scriptures: %{
-                        type: "array",
-                        items: object_schema(
-                          %{
-                            book: %{type: "string"},
-                            chapter: %{type: "integer", minimum: 1},
-                            start_verse: %{type: "integer", minimum: 1},
-                            end_verse: %{type: "integer", minimum: 1}
-                          },
-                          ["book", "chapter", "start_verse", "end_verse"]
-                        )
+                  schema:
+                    object_schema(
+                      %{
+                        title: %{type: "string", maxLength: 200},
+                        description: %{type: "string", maxLength: 1000},
+                        source: %{type: "string"},
+                        language: %{type: "string"},
+                        speaker_id: %{type: "string", format: "uuid"},
+                        duration_seconds: %{type: "integer", minimum: 1},
+                        category_ids: %{
+                          type: "array",
+                          minItems: 1,
+                          items: %{type: "string", format: "uuid"}
+                        },
+                        scriptures: %{
+                          type: "array",
+                          items:
+                            object_schema(
+                              %{
+                                book: %{type: "string"},
+                                chapter: %{type: "integer", minimum: 1},
+                                start_verse: %{type: "integer", minimum: 1},
+                                end_verse: %{type: "integer", minimum: 1}
+                              },
+                              ["book", "chapter", "start_verse", "end_verse"]
+                            )
+                        },
+                        publication: %{type: "string", enum: ["draft", "published", "scheduled"]},
+                        published_at: %{type: "string", format: "date-time"}
                       },
-                      publication: %{type: "string", enum: ["draft", "published", "scheduled"]},
-                      published_at: %{type: "string", format: "date-time"}
-                    },
-                    []
-                  )
+                      []
+                    )
                 }
               }
             },
@@ -252,16 +398,17 @@ defmodule GodsWheelWeb.OpenApiController do
               required: true,
               content: %{
                 "application/json" => %{
-                  schema: object_schema(
-                    %{
-                      sermon_ids: %{
-                        type: "array",
-                        minItems: 1,
-                        items: %{type: "string", format: "uuid"}
-                      }
-                    },
-                    ["sermon_ids"]
-                  ),
+                  schema:
+                    object_schema(
+                      %{
+                        sermon_ids: %{
+                          type: "array",
+                          minItems: 1,
+                          items: %{type: "string", format: "uuid"}
+                        }
+                      },
+                      ["sermon_ids"]
+                    ),
                   example: %{
                     sermon_ids: [
                       "11111111-1111-4111-8111-111111111111",
@@ -273,34 +420,101 @@ defmodule GodsWheelWeb.OpenApiController do
             },
             responses: %{
               "200" => response("Deleted sermon count and IDs.", "BulkSermonDeleteResponse"),
-              "404" => response("One or more sermons were not found; nothing was deleted.", "ErrorResponse"),
+              "404" =>
+                response(
+                  "One or more sermons were not found; nothing was deleted.",
+                  "ErrorResponse"
+                ),
               "422" => response("Invalid sermon IDs.", "ErrorResponse"),
-              "503" => response("Storage cleanup could not be scheduled; nothing was deleted.", "ErrorResponse")
+              "503" =>
+                response(
+                  "Storage cleanup could not be scheduled; nothing was deleted.",
+                  "ErrorResponse"
+                )
             }
           }
         },
         "/api/v1/admin/sermons/uploads" => %{
           post: %{
-            tags: ["Admin"], summary: "Initialize a standalone sermon upload",
-            description: "Initializes one sermon upload without creating an upload batch. Speaker and categories must be supplied as existing UUIDs; catalogue records are created separately. Each sermon requires a non-empty description and at least one valid scripture reference. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
+            tags: ["Admin"],
+            summary: "Initialize a standalone sermon upload",
+            description:
+              "Initializes one sermon upload without creating an upload batch. Speaker and categories must be supplied as existing UUIDs; catalogue records are created separately. Each sermon requires a non-empty description and at least one valid scripture reference. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
             security: [%{BearerAuth: []}],
-            requestBody: %{required: true, content: %{"application/json" => %{example: %{metadata: %{language: "English", speaker: "11111111-1111-4111-8111-111111111111", categories: ["22222222-2222-4222-8222-222222222222"]}, sermon: %{title: "Walking by Faith", description: "A teaching on trusting God through uncertainty.", source: "Sunday Service", audio: %{filename: "walking-by-faith.mp3", content_type: "audio/mpeg", size: 150000000}, scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}], publication: "draft"}}}}},
-            responses: %{"201" => %{description: "Standalone upload initialized with an upload ID."}, "422" => response("Invalid metadata, speaker/category reference, sermon declaration, or publication schedule.", "ErrorResponse"), "503" => response("Bible validation unavailable.", "ErrorResponse")}
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  example: %{
+                    metadata: %{
+                      language: "English",
+                      speaker: "11111111-1111-4111-8111-111111111111",
+                      categories: ["22222222-2222-4222-8222-222222222222"]
+                    },
+                    sermon: %{
+                      title: "Walking by Faith",
+                      description: "A teaching on trusting God through uncertainty.",
+                      source: "Sunday Service",
+                      audio: %{
+                        filename: "walking-by-faith.mp3",
+                        content_type: "audio/mpeg",
+                        size: 150_000_000
+                      },
+                      scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}],
+                      publication: "draft"
+                    }
+                  }
+                }
+              }
+            },
+            responses: %{
+              "201" => %{description: "Standalone upload initialized with an upload ID."},
+              "422" =>
+                response(
+                  "Invalid metadata, speaker/category reference, sermon declaration, or publication schedule.",
+                  "ErrorResponse"
+                ),
+              "503" => response("Bible validation unavailable.", "ErrorResponse")
+            }
           }
         },
         "/api/v1/admin/sermons/uploads/{upload_id}/audio" => %{
-          post: standalone_multipart_upload_operation("Upload standalone sermon audio", "Uploads the declared audio file for a standalone sermon. Maximum file size: 150 MB (157,286,400 bytes).", 157286400)
+          post:
+            standalone_multipart_upload_operation(
+              "Upload standalone sermon audio",
+              "Uploads the declared audio file for a standalone sermon. Maximum file size: 150 MB (157,286,400 bytes).",
+              157_286_400
+            )
         },
         "/api/v1/admin/sermons/uploads/{upload_id}/thumbnail" => %{
-          post: standalone_multipart_upload_operation("Upload standalone sermon thumbnail", "Uploads the optional declared thumbnail. Maximum file size: 5 MB (5,242,880 bytes).", 5242880)
+          post:
+            standalone_multipart_upload_operation(
+              "Upload standalone sermon thumbnail",
+              "Uploads the optional declared thumbnail. Maximum file size: 5 MB (5,242,880 bytes).",
+              5_242_880
+            )
         },
         "/api/v1/admin/sermons/uploads/{upload_id}/finalize" => %{
           post: %{
-            tags: ["Admin"], summary: "Finalize standalone sermon upload",
-            description: "Verifies the uploaded audio and optional thumbnail in object storage and enqueues one sermon creation job.",
+            tags: ["Admin"],
+            summary: "Finalize standalone sermon upload",
+            description:
+              "Verifies the uploaded audio and optional thumbnail in object storage and enqueues one sermon creation job.",
             security: [%{BearerAuth: []}],
-            parameters: [%{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
-            responses: %{"202" => %{description: "Standalone sermon queued for processing."}, "404" => response("Standalone upload not found.", "ErrorResponse"), "409" => response("One or more declared files have not been uploaded.", "ErrorResponse")}
+            parameters: [
+              %{
+                name: "upload_id",
+                in: "path",
+                required: true,
+                schema: %{type: "string", format: "uuid"}
+              }
+            ],
+            responses: %{
+              "202" => %{description: "Standalone sermon queued for processing."},
+              "404" => response("Standalone upload not found.", "ErrorResponse"),
+              "409" =>
+                response("One or more declared files have not been uploaded.", "ErrorResponse")
+            }
           }
         },
         "/api/v1/admin/sermon-upload-batches" => %{
@@ -316,7 +530,8 @@ defmodule GodsWheelWeb.OpenApiController do
                 "application/json" => %{
                   examples: %{
                     shared_metadata_per_sermon_publication: %{
-                      summary: "One shared speaker and category set, with independent publication status per sermon.",
+                      summary:
+                        "One shared speaker and category set, with independent publication status per sermon.",
                       value: %{
                         metadata: %{
                           language: "English",
@@ -331,15 +546,27 @@ defmodule GodsWheelWeb.OpenApiController do
                             title: "Walking by Faith",
                             description: "A teaching on trusting God through uncertainty.",
                             source: "Sunday Service",
-                            audio: %{filename: "walking-by-faith.mp3", content_type: "audio/mpeg", size: 150000000},
-                            scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}],
+                            audio: %{
+                              filename: "walking-by-faith.mp3",
+                              content_type: "audio/mpeg",
+                              size: 150_000_000
+                            },
+                            scriptures: [
+                              %{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}
+                            ],
                             publication: "draft"
                           },
                           %{
                             title: "Love",
                             description: "A sermon about the biblical meaning of love.",
-                            audio: %{filename: "love.mp3", content_type: "audio/mpeg", size: 10000000},
-                            scriptures: [%{book: "John", chapter: 15, start_verse: 1, end_verse: 1}],
+                            audio: %{
+                              filename: "love.mp3",
+                              content_type: "audio/mpeg",
+                              size: 10_000_000
+                            },
+                            scriptures: [
+                              %{book: "John", chapter: 15, start_verse: 1, end_verse: 1}
+                            ],
                             publication: "scheduled",
                             scheduled_date: "2026-12-25",
                             scheduled_time: "04:00 PM"
@@ -347,8 +574,14 @@ defmodule GodsWheelWeb.OpenApiController do
                           %{
                             title: "Grace Abounds",
                             description: "An exploration of God's abundant grace.",
-                            audio: %{filename: "grace.mp3", content_type: "audio/mpeg", size: 10000000},
-                            scriptures: [%{book: "Romans", chapter: 5, start_verse: 1, end_verse: 2}],
+                            audio: %{
+                              filename: "grace.mp3",
+                              content_type: "audio/mpeg",
+                              size: 10_000_000
+                            },
+                            scriptures: [
+                              %{book: "Romans", chapter: 5, start_verse: 1, end_verse: 2}
+                            ],
                             publication: "published"
                           }
                         ]
@@ -364,12 +597,21 @@ defmodule GodsWheelWeb.OpenApiController do
                         required: ["language", "speaker", "categories"],
                         properties: %{
                           language: %{type: "string", minLength: 1},
-                          speaker: %{type: "string", format: "uuid", description: "ID of an existing speaker. Create speakers separately."},
+                          speaker: %{
+                            type: "string",
+                            format: "uuid",
+                            description: "ID of an existing speaker. Create speakers separately."
+                          },
                           categories: %{
                             type: "array",
                             minItems: 1,
                             uniqueItems: true,
-                            items: %{type: "string", format: "uuid", description: "ID of an existing category. Create categories separately."}
+                            items: %{
+                              type: "string",
+                              format: "uuid",
+                              description:
+                                "ID of an existing category. Create categories separately."
+                            }
                           }
                         }
                       },
@@ -382,38 +624,82 @@ defmodule GodsWheelWeb.OpenApiController do
                           required: ["title", "description", "audio", "scriptures", "publication"],
                           properties: %{
                             title: %{type: "string", maxLength: 200},
-                            description: %{type: "string", minLength: 1, maxLength: 1000, description: "Required sermon-specific description."},
-                            source: %{type: "string", description: "Optional source or origin of this sermon."},
+                            description: %{
+                              type: "string",
+                              minLength: 1,
+                              maxLength: 1000,
+                              description: "Required sermon-specific description."
+                            },
+                            source: %{
+                              type: "string",
+                              description: "Optional source or origin of this sermon."
+                            },
                             scriptures: %{
                               type: "array",
                               minItems: 1,
-                              description: "At least one scripture reference is required for every sermon.",
+                              description:
+                                "At least one scripture reference is required for every sermon.",
                               items: %{
                                 type: "object",
                                 required: ["book", "chapter", "start_verse", "end_verse"],
                                 properties: %{
-                                  book: %{type: "string"}, chapter: %{type: "integer", minimum: 1},
-                                  start_verse: %{type: "integer", minimum: 1}, end_verse: %{type: "integer", minimum: 1}
+                                  book: %{type: "string"},
+                                  chapter: %{type: "integer", minimum: 1},
+                                  start_verse: %{type: "integer", minimum: 1},
+                                  end_verse: %{type: "integer", minimum: 1}
                                 }
                               }
                             },
-                            publication: %{type: "string", enum: ["draft", "scheduled", "published"]},
-                            scheduled_date: %{type: "string", format: "date", description: "Required for scheduled publication; interpreted as UTC."},
-                            scheduled_time: %{type: "string", pattern: "^(0[1-9]|1[0-2]):[0-5][0-9] (AM|PM)$", description: "Required for scheduled publication; 12-hour time in UTC, e.g. 04:00 PM."},
+                            publication: %{
+                              type: "string",
+                              enum: ["draft", "scheduled", "published"]
+                            },
+                            scheduled_date: %{
+                              type: "string",
+                              format: "date",
+                              description:
+                                "Required for scheduled publication; interpreted as UTC."
+                            },
+                            scheduled_time: %{
+                              type: "string",
+                              pattern: "^(0[1-9]|1[0-2]):[0-5][0-9] (AM|PM)$",
+                              description:
+                                "Required for scheduled publication; 12-hour time in UTC, e.g. 04:00 PM."
+                            },
                             audio: %{
-                              type: "object", required: ["filename", "content_type", "size"],
+                              type: "object",
+                              required: ["filename", "content_type", "size"],
                               properties: %{
                                 filename: %{type: "string"},
-                                content_type: %{type: "string", enum: ["audio/mpeg", "audio/mp4", "audio/wav"]},
-                                size: %{type: "integer", minimum: 1, maximum: 157286400, description: "Audio file size in bytes; maximum 150 MB (157,286,400 bytes)."}
+                                content_type: %{
+                                  type: "string",
+                                  enum: ["audio/mpeg", "audio/mp4", "audio/wav"]
+                                },
+                                size: %{
+                                  type: "integer",
+                                  minimum: 1,
+                                  maximum: 157_286_400,
+                                  description:
+                                    "Audio file size in bytes; maximum 150 MB (157,286,400 bytes)."
+                                }
                               }
                             },
                             thumbnail: %{
-                              type: "object", required: ["filename", "content_type", "size"],
+                              type: "object",
+                              required: ["filename", "content_type", "size"],
                               properties: %{
                                 filename: %{type: "string"},
-                                content_type: %{type: "string", enum: ["image/jpeg", "image/png", "image/webp"]},
-                                size: %{type: "integer", minimum: 1, maximum: 5242880, description: "Thumbnail file size in bytes; maximum 5 MB (5,242,880 bytes)."}
+                                content_type: %{
+                                  type: "string",
+                                  enum: ["image/jpeg", "image/png", "image/webp"]
+                                },
+                                size: %{
+                                  type: "integer",
+                                  minimum: 1,
+                                  maximum: 5_242_880,
+                                  description:
+                                    "Thumbnail file size in bytes; maximum 5 MB (5,242,880 bytes)."
+                                }
                               }
                             }
                           }
@@ -426,16 +712,30 @@ defmodule GodsWheelWeb.OpenApiController do
             },
             responses: %{
               "201" => %{description: "Batch initialized with upload IDs."},
-              "422" => response("Invalid batch metadata, speaker/category reference, sermon declaration, or publication schedule.", "ErrorResponse"),
+              "422" =>
+                response(
+                  "Invalid batch metadata, speaker/category reference, sermon declaration, or publication schedule.",
+                  "ErrorResponse"
+                ),
               "503" => response("Storage or Bible validation unavailable.", "ErrorResponse")
             }
           }
         },
         "/api/v1/admin/sermon-upload-batches/{batch_id}/sermons/{upload_id}/audio" => %{
-          post: multipart_upload_operation("Upload sermon audio", "Uploads an MP3, M4A or WAV file through Phoenix to the configured object-storage provider. Maximum file size: 150 MB (157,286,400 bytes).", 157286400)
+          post:
+            multipart_upload_operation(
+              "Upload sermon audio",
+              "Uploads an MP3, M4A or WAV file through Phoenix to the configured object-storage provider. Maximum file size: 150 MB (157,286,400 bytes).",
+              157_286_400
+            )
         },
         "/api/v1/admin/sermon-upload-batches/{batch_id}/sermons/{upload_id}/thumbnail" => %{
-          post: multipart_upload_operation("Upload sermon thumbnail", "Uploads an optional JPEG, PNG or WebP thumbnail through Phoenix to the configured object-storage provider. Maximum file size: 5 MB (5,242,880 bytes).", 5242880)
+          post:
+            multipart_upload_operation(
+              "Upload sermon thumbnail",
+              "Uploads an optional JPEG, PNG or WebP thumbnail through Phoenix to the configured object-storage provider. Maximum file size: 5 MB (5,242,880 bytes).",
+              5_242_880
+            )
         },
         "/api/v1/admin/sermon-upload-batches/{id}/finalize" => %{
           post: %{
@@ -458,9 +758,15 @@ defmodule GodsWheelWeb.OpenApiController do
           get: %{
             tags: ["Categories"],
             summary: "Count sermons in a category",
-            description: "Returns the number of sermons associated with the category. Anonymous callers and ordinary authenticated users count published sermons only. Administrators with a valid bearer token count all sermons, including drafts and scheduled sermons.",
+            description:
+              "Returns the number of sermons associated with the category. Anonymous callers and ordinary authenticated users count published sermons only. Administrators with a valid bearer token count all sermons, including drafts and scheduled sermons.",
             parameters: [
-              %{name: "category_id", in: "path", required: true, schema: %{type: :string, format: :uuid}}
+              %{
+                name: "category_id",
+                in: "path",
+                required: true,
+                schema: %{type: :string, format: :uuid}
+              }
             ],
             responses: %{
               "200" => %{
@@ -509,17 +815,43 @@ defmodule GodsWheelWeb.OpenApiController do
             )
         },
         "/api/v1/admin/categories" => %{
-          post: catalogue_write_operation("Categories", "Create category", "CategoryInput", "CategoryResourceResponse")
+          post:
+            catalogue_write_operation(
+              "Categories",
+              "Create category",
+              "CategoryInput",
+              "CategoryResourceResponse"
+            )
         },
         "/api/v1/admin/categories/{id}" => %{
-          patch: catalogue_write_operation("Categories", "Update category", "CategoryPatchInput", "CategoryResourceResponse", true),
+          patch:
+            catalogue_write_operation(
+              "Categories",
+              "Update category",
+              "CategoryPatchInput",
+              "CategoryResourceResponse",
+              true
+            ),
           delete: catalogue_delete_operation("Categories", "Delete category")
         },
         "/api/v1/admin/speakers" => %{
-          post: catalogue_write_operation("Speakers", "Create speaker", "SpeakerInput", "SpeakerResourceResponse")
+          post:
+            catalogue_write_operation(
+              "Speakers",
+              "Create speaker",
+              "SpeakerInput",
+              "SpeakerResourceResponse"
+            )
         },
         "/api/v1/admin/speakers/{id}" => %{
-          patch: catalogue_write_operation("Speakers", "Update speaker", "SpeakerPatchInput", "SpeakerResourceResponse", true),
+          patch:
+            catalogue_write_operation(
+              "Speakers",
+              "Update speaker",
+              "SpeakerPatchInput",
+              "SpeakerResourceResponse",
+              true
+            ),
           delete: catalogue_delete_operation("Speakers", "Delete speaker")
         },
         "/api/v1/sermons/{id}/progress" => %{
@@ -645,7 +977,8 @@ defmodule GodsWheelWeb.OpenApiController do
           get: %{
             tags: ["Admin"],
             summary: "Get dashboard overview",
-            description: "Returns published sermon count, category count, qualifying plays this week, and new listener registrations this week. A play qualifies after at least 30 listened seconds.",
+            description:
+              "Returns published sermon count, category count, qualifying plays this week, and new listener registrations this week. A play qualifies after at least 30 listened seconds.",
             security: [%{BearerAuth: []}],
             responses: %{
               "200" => response("Dashboard summary metrics.", "DashboardOverviewResponse"),
@@ -658,10 +991,20 @@ defmodule GodsWheelWeb.OpenApiController do
           get: %{
             tags: ["Admin"],
             summary: "Get listening activity",
-            description: "Returns daily plays, listening minutes, and completion rate for this week or the last 30 days. A play qualifies after at least 30 listened seconds.",
+            description:
+              "Returns daily plays, listening minutes, and completion rate for this week or the last 30 days. A play qualifies after at least 30 listened seconds.",
             security: [%{BearerAuth: []}],
             parameters: [
-              %{name: "period", in: "query", required: false, schema: %{type: "string", enum: ["this_week", "last_30_days"], default: "this_week"}}
+              %{
+                name: "period",
+                in: "query",
+                required: false,
+                schema: %{
+                  type: "string",
+                  enum: ["this_week", "last_30_days"],
+                  default: "this_week"
+                }
+              }
             ],
             responses: %{
               "200" => response("Listening activity aggregates.", "ListeningActivityResponse"),
@@ -675,7 +1018,8 @@ defmodule GodsWheelWeb.OpenApiController do
           post: %{
             tags: ["Sermons"],
             summary: "Record playback session analytics",
-            description: "Queues listening intervals in an in-memory buffer and persists accumulated session data periodically (60 seconds by default). Send listened_segments as half-open [start_seconds, end_seconds] intervals representing audio actually played. The backend identifies the listener from the access token and finds their unfinished session for this sermon, creating a new session when none exists or the previous one is completed. The frontend does not generate or submit a session_id. The backend merges overlapping and adjacent intervals, calculates unique audio coverage, and marks the session completed once coverage reaches 90% of the sermon duration. Seeking alone does not count. Set flush=true on a final player-exit/completion update to request an immediate flush; this is only a flush hint and does not mark the session completed. Only currently published sermons are accepted when flushed.",
+            description:
+              "Queues listening intervals in an in-memory buffer and persists accumulated session data periodically (60 seconds by default). Send listened_segments as half-open [start_seconds, end_seconds] intervals representing audio actually played. The backend identifies the listener from the access token and finds their unfinished session for this sermon, creating a new session when none exists or the previous one is completed. The frontend does not generate or submit a session_id. The backend merges overlapping and adjacent intervals, calculates unique audio coverage, and marks the session completed once coverage reaches 90% of the sermon duration. Seeking alone does not count. Set flush=true on a final player-exit/completion update to request an immediate flush; this is only a flush hint and does not mark the session completed. Only currently published sermons are accepted when flushed.",
             security: [%{BearerAuth: []}],
             parameters: [
               %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
@@ -685,7 +1029,11 @@ defmodule GodsWheelWeb.OpenApiController do
               content: %{"application/json" => %{schema: ref_schema("PlaybackSessionRequest")}}
             },
             responses: %{
-              "202" => response("Playback analytics accepted into the buffer, or flushed when requested.", "PlaybackSessionBufferedResponse"),
+              "202" =>
+                response(
+                  "Playback analytics accepted into the buffer, or flushed when requested.",
+                  "PlaybackSessionBufferedResponse"
+                ),
               "401" => response("Authentication required.", "ErrorResponse"),
               "404" => response("Published sermon not found.", "ErrorResponse"),
               "422" => response("Invalid playback session payload.", "ErrorResponse")
@@ -762,8 +1110,7 @@ defmodule GodsWheelWeb.OpenApiController do
             summary: "Log out current session",
             security: [%{BearerAuth: []}],
             responses: %{
-              "200" =>
-                response("Current access token revoked.", "MessageResponse"),
+              "200" => response("Current access token revoked.", "MessageResponse"),
               "401" => response("Authentication required.", "ErrorResponse")
             }
           }
@@ -886,8 +1233,16 @@ defmodule GodsWheelWeb.OpenApiController do
               "Authenticates an existing administrator. Public user accounts cannot log in through this endpoint. Administrator accounts are provisioned outside the public signup flow.",
               "LoginRequest",
               %{
-                "200" => response("Administrator authenticated and session created.", "AdminSessionResponse"),
-                "401" => response("Invalid email or password, or account is not an administrator.", "ErrorResponse"),
+                "200" =>
+                  response(
+                    "Administrator authenticated and session created.",
+                    "AdminSessionResponse"
+                  ),
+                "401" =>
+                  response(
+                    "Invalid email or password, or account is not an administrator.",
+                    "ErrorResponse"
+                  ),
                 "422" => response("Missing or invalid login fields.", "ErrorResponse")
               }
             )
@@ -913,8 +1268,13 @@ defmodule GodsWheelWeb.OpenApiController do
               "Consumes a single-use administrator password-reset token and updates the password. Successful reset revokes the administrator's active sessions.",
               "ResetPasswordRequest",
               %{
-                "200" => response("Administrator password reset successfully.", "MessageResponse"),
-                "422" => response("The token is invalid or expired, or the new password does not meet the requirements.", "ErrorResponse")
+                "200" =>
+                  response("Administrator password reset successfully.", "MessageResponse"),
+                "422" =>
+                  response(
+                    "The token is invalid or expired, or the new password does not meet the requirements.",
+                    "ErrorResponse"
+                  )
               }
             )
         },
@@ -947,7 +1307,8 @@ defmodule GodsWheelWeb.OpenApiController do
           post: %{
             tags: ["Admin"],
             summary: "Log out all administrator sessions",
-            description: "Revokes all active sessions belonging to the authenticated administrator.",
+            description:
+              "Revokes all active sessions belonging to the authenticated administrator.",
             security: [%{BearerAuth: []}],
             responses: %{
               "200" => response("All administrator sessions revoked.", "MessageResponse"),
@@ -960,7 +1321,8 @@ defmodule GodsWheelWeb.OpenApiController do
           put: %{
             tags: ["Admin"],
             summary: "Change administrator password",
-            description: "Changes the authenticated administrator's password after verifying the current password. The current session remains active and other active sessions are revoked.",
+            description:
+              "Changes the authenticated administrator's password after verifying the current password. The current session remains active and other active sessions are revoked.",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
@@ -971,11 +1333,27 @@ defmodule GodsWheelWeb.OpenApiController do
               }
             },
             responses: %{
-              "200" => response("Password changed; other active sessions have been revoked.", "MessageResponse"),
+              "200" =>
+                response(
+                  "Password changed; other active sessions have been revoked.",
+                  "MessageResponse"
+                ),
               "401" => response("Authentication required.", "ErrorResponse"),
-              "403" => response("Administrator access required or current password is incorrect.", "ErrorResponse"),
-              "422" => response("Required fields are missing or the new password is invalid.", "ErrorResponse"),
-              "500" => response("The password could not be changed due to an unexpected error.", "ErrorResponse")
+              "403" =>
+                response(
+                  "Administrator access required or current password is incorrect.",
+                  "ErrorResponse"
+                ),
+              "422" =>
+                response(
+                  "Required fields are missing or the new password is invalid.",
+                  "ErrorResponse"
+                ),
+              "500" =>
+                response(
+                  "The password could not be changed due to an unexpected error.",
+                  "ErrorResponse"
+                )
             }
           }
         }
@@ -993,15 +1371,21 @@ defmodule GodsWheelWeb.OpenApiController do
             object_schema(
               %{
                 success: %{type: "boolean", enum: [true]},
-                data: object_schema(
-                  %{
-                    published_sermons: %{type: "integer"},
-                    categories: %{type: "integer"},
-                    plays_this_week: %{type: "integer"},
-                    new_listeners_this_week: %{type: "integer"}
-                  },
-                  ["published_sermons", "categories", "plays_this_week", "new_listeners_this_week"]
-                )
+                data:
+                  object_schema(
+                    %{
+                      published_sermons: %{type: "integer"},
+                      categories: %{type: "integer"},
+                      plays_this_week: %{type: "integer"},
+                      new_listeners_this_week: %{type: "integer"}
+                    },
+                    [
+                      "published_sermons",
+                      "categories",
+                      "plays_this_week",
+                      "new_listeners_this_week"
+                    ]
+                  )
               },
               ["success", "data"]
             ),
@@ -1009,29 +1393,35 @@ defmodule GodsWheelWeb.OpenApiController do
             object_schema(
               %{
                 success: %{type: "boolean", enum: [true]},
-                data: object_schema(
-                  %{
-                    period: %{type: "string"},
-                    metrics: object_schema(
-                      %{
-                        total_plays: %{type: "integer"},
-                        total_minutes_listened: %{type: "number"},
-                        completion_rate: %{type: "number"}
-                      },
-                      ["total_plays", "total_minutes_listened", "completion_rate"]
-                    ),
-                    daily_activity: %{type: "array", items: object_schema(
-                      %{
-                        date: %{type: "string", format: "date"},
-                        plays: %{type: "integer"},
-                        minutes_listened: %{type: "number"},
-                        completion_rate: %{type: "number"}
-                      },
-                      ["date", "plays", "minutes_listened", "completion_rate"]
-                    )}
-                  },
-                  ["period", "metrics", "daily_activity"]
-                )
+                data:
+                  object_schema(
+                    %{
+                      period: %{type: "string"},
+                      metrics:
+                        object_schema(
+                          %{
+                            total_plays: %{type: "integer"},
+                            total_minutes_listened: %{type: "number"},
+                            completion_rate: %{type: "number"}
+                          },
+                          ["total_plays", "total_minutes_listened", "completion_rate"]
+                        ),
+                      daily_activity: %{
+                        type: "array",
+                        items:
+                          object_schema(
+                            %{
+                              date: %{type: "string", format: "date"},
+                              plays: %{type: "integer"},
+                              minutes_listened: %{type: "number"},
+                              completion_rate: %{type: "number"}
+                            },
+                            ["date", "plays", "minutes_listened", "completion_rate"]
+                          )
+                      }
+                    },
+                    ["period", "metrics", "daily_activity"]
+                  )
               },
               ["success", "data"]
             ),
@@ -1048,10 +1438,20 @@ defmodule GodsWheelWeb.OpenApiController do
               %{
                 listened_segments: %{
                   type: "array",
-                  description: "Audio intervals actually played, represented as [start_seconds, end_seconds].",
-                  items: %{type: "array", minItems: 2, maxItems: 2, items: %{type: "integer", minimum: 0}}
+                  description:
+                    "Audio intervals actually played, represented as [start_seconds, end_seconds].",
+                  items: %{
+                    type: "array",
+                    minItems: 2,
+                    maxItems: 2,
+                    items: %{type: "integer", minimum: 0}
+                  }
                 },
-                flush: %{type: "boolean", description: "Optional hint to flush this session immediately, for example when the player exits or completes."}
+                flush: %{
+                  type: "boolean",
+                  description:
+                    "Optional hint to flush this session immediately, for example when the player exits or completes."
+                }
               },
               ["listened_segments"]
             ),
@@ -1059,15 +1459,21 @@ defmodule GodsWheelWeb.OpenApiController do
             object_schema(
               %{
                 success: %{type: "boolean", enum: [true]},
-                data: object_schema(
-                  %{
-                    status: %{type: "string", enum: ["buffered", "flushed"]},
-                    session_id: %{type: "string", format: "uuid", description: "Returned when flush=true and the buffered session has been persisted."},
-                    listened_seconds: %{type: "integer"},
-                    completed: %{type: "boolean"}
-                  },
-                  ["status"]
-                )
+                data:
+                  object_schema(
+                    %{
+                      status: %{type: "string", enum: ["buffered", "flushed"]},
+                      session_id: %{
+                        type: "string",
+                        format: "uuid",
+                        description:
+                          "Returned when flush=true and the buffered session has been persisted."
+                      },
+                      listened_seconds: %{type: "integer"},
+                      completed: %{type: "boolean"}
+                    },
+                    ["status"]
+                  )
               },
               ["success", "data"]
             ),
@@ -1075,15 +1481,26 @@ defmodule GodsWheelWeb.OpenApiController do
             object_schema(
               %{
                 success: %{type: "boolean", enum: [true]},
-                data: object_schema(
-                  %{
-                    session_id: %{type: "string", format: "uuid"},
-                    listened_seconds: %{type: "integer", description: "Unique listened seconds after interval merging."},
-                    listened_segments: %{type: "array", items: %{type: "array", items: %{type: "integer"}}},
-                    completed: %{type: "boolean", description: "True when unique listened coverage reaches 90% of sermon duration."}
-                  },
-                  ["session_id", "listened_seconds", "listened_segments", "completed"]
-                )
+                data:
+                  object_schema(
+                    %{
+                      session_id: %{type: "string", format: "uuid"},
+                      listened_seconds: %{
+                        type: "integer",
+                        description: "Unique listened seconds after interval merging."
+                      },
+                      listened_segments: %{
+                        type: "array",
+                        items: %{type: "array", items: %{type: "integer"}}
+                      },
+                      completed: %{
+                        type: "boolean",
+                        description:
+                          "True when unique listened coverage reaches 90% of sermon duration."
+                      }
+                    },
+                    ["session_id", "listened_seconds", "listened_segments", "completed"]
+                  )
               },
               ["success", "data"]
             ),
@@ -1209,13 +1626,43 @@ defmodule GodsWheelWeb.OpenApiController do
               ["id", "name"]
             ),
           CategoryInput:
-            object_schema(%{name: string_schema("Category name"), description: string_schema("Category description"), slug: string_schema("Optional category slug; generated from name when omitted")}, ["name"]),
+            object_schema(
+              %{
+                name: string_schema("Category name"),
+                description: string_schema("Category description"),
+                slug: string_schema("Optional category slug; generated from name when omitted")
+              },
+              ["name"]
+            ),
           SpeakerInput:
-            object_schema(%{name: string_schema("Speaker name; duplicate names are allowed"), bio: string_schema("Speaker biography"), affiliation: string_schema("Optional church, ministry, or organization"), imageUrl: string_schema("Speaker image URL")}, ["name"]),
+            object_schema(
+              %{
+                name: string_schema("Speaker name; duplicate names are allowed"),
+                bio: string_schema("Speaker biography"),
+                affiliation: string_schema("Optional church, ministry, or organization"),
+                imageUrl: string_schema("Speaker image URL")
+              },
+              ["name"]
+            ),
           CategoryPatchInput:
-            object_schema(%{name: string_schema("Category name"), description: string_schema("Category description"), slug: string_schema("Category slug")}, []),
+            object_schema(
+              %{
+                name: string_schema("Category name"),
+                description: string_schema("Category description"),
+                slug: string_schema("Category slug")
+              },
+              []
+            ),
           SpeakerPatchInput:
-            object_schema(%{name: string_schema("Speaker name; duplicate names are allowed"), bio: string_schema("Speaker biography"), affiliation: string_schema("Optional church, ministry, or organization"), imageUrl: string_schema("Speaker image URL")}, []),
+            object_schema(
+              %{
+                name: string_schema("Speaker name; duplicate names are allowed"),
+                bio: string_schema("Speaker biography"),
+                affiliation: string_schema("Optional church, ministry, or organization"),
+                imageUrl: string_schema("Speaker image URL")
+              },
+              []
+            ),
           SermonSummary:
             object_schema(
               %{
@@ -1319,9 +1766,15 @@ defmodule GodsWheelWeb.OpenApiController do
               ["success", "data", "meta"]
             ),
           CategoryResourceResponse:
-            object_schema(%{success: %{type: "boolean", enum: [true]}, data: ref_schema("Category")}, ["success", "data"]),
+            object_schema(
+              %{success: %{type: "boolean", enum: [true]}, data: ref_schema("Category")},
+              ["success", "data"]
+            ),
           SpeakerResourceResponse:
-            object_schema(%{success: %{type: "boolean", enum: [true]}, data: ref_schema("Speaker")}, ["success", "data"]),
+            object_schema(
+              %{success: %{type: "boolean", enum: [true]}, data: ref_schema("Speaker")},
+              ["success", "data"]
+            ),
           HealthResponse:
             object_schema(
               %{
@@ -1498,10 +1951,16 @@ defmodule GodsWheelWeb.OpenApiController do
 
   defp catalogue_write_operation(tag, summary, schema, response_schema, patch? \\ false) do
     %{
-      tags: [tag], summary: summary, security: [%{BearerAuth: []}],
-      requestBody: %{required: true, content: %{"application/json" => %{schema: ref_schema(schema)}}},
+      tags: [tag],
+      summary: summary,
+      security: [%{BearerAuth: []}],
+      requestBody: %{
+        required: true,
+        content: %{"application/json" => %{schema: ref_schema(schema)}}
+      },
       responses: %{
-        (if patch?, do: "200", else: "201") => response("Catalogue record saved.", response_schema),
+        if(patch?, do: "200", else: "201") =>
+          response("Catalogue record saved.", response_schema),
         "401" => response("Authentication required.", "ErrorResponse"),
         "403" => response("Administrator access required.", "ErrorResponse"),
         "422" => response("The supplied fields are invalid.", "ErrorResponse"),
@@ -1511,9 +1970,22 @@ defmodule GodsWheelWeb.OpenApiController do
   end
 
   defp catalogue_delete_operation(tag, summary) do
-    %{tags: [tag], summary: summary, security: [%{BearerAuth: []}],
-      parameters: [%{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
-      responses: %{"200" => %{description: "Record deleted."}, "404" => response("Record not found.", "ErrorResponse"), "409" => response("Record is assigned to sermons and cannot be deleted.", "ErrorResponse"), "401" => response("Authentication required.", "ErrorResponse"), "403" => response("Administrator access required.", "ErrorResponse")}}
+    %{
+      tags: [tag],
+      summary: summary,
+      security: [%{BearerAuth: []}],
+      parameters: [
+        %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+      ],
+      responses: %{
+        "200" => %{description: "Record deleted."},
+        "404" => response("Record not found.", "ErrorResponse"),
+        "409" =>
+          response("Record is assigned to sermons and cannot be deleted.", "ErrorResponse"),
+        "401" => response("Authentication required.", "ErrorResponse"),
+        "403" => response("Administrator access required.", "ErrorResponse")
+      }
+    }
   end
 
   defp catalogue_operation(tag, summary, description, parameter_names, response_schema) do
@@ -1596,7 +2068,8 @@ defmodule GodsWheelWeb.OpenApiController do
     do: "Filters by language using a case-insensitive partial match. Must be a string."
 
   defp parameter_description("status"),
-    do: "Administrator-only filter. Accepts published, draft, or scheduled. Omit to return all statuses for administrators."
+    do:
+      "Administrator-only filter. Accepts published, draft, or scheduled. Omit to return all statuses for administrators."
 
   defp parameter_description("sort") do
     "Controls sermon ordering. newest: most recently published first (default). oldest: earliest published first."
@@ -1631,24 +2104,89 @@ defmodule GodsWheelWeb.OpenApiController do
 
   defp standalone_multipart_upload_operation(summary, description, max_size) do
     %{
-      tags: ["Admin"], summary: summary, description: description,
+      tags: ["Admin"],
+      summary: summary,
+      description: description,
       security: [%{BearerAuth: []}],
-      parameters: [%{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
-      requestBody: %{required: true, content: %{"multipart/form-data" => %{schema: %{type: "object", required: ["file"], properties: %{file: %{type: "string", format: "binary", description: "Maximum file size: #{div(max_size, 1_048_576)} MB (#{max_size} bytes)."}}}}}},
-      responses: %{"200" => %{description: "File uploaded successfully."}, "404" => response("Standalone upload not found.", "ErrorResponse"), "422" => response("Invalid file upload.", "ErrorResponse")}
+      parameters: [
+        %{
+          name: "upload_id",
+          in: "path",
+          required: true,
+          schema: %{type: "string", format: "uuid"}
+        }
+      ],
+      requestBody: %{
+        required: true,
+        content: %{
+          "multipart/form-data" => %{
+            schema: %{
+              type: "object",
+              required: ["file"],
+              properties: %{
+                file: %{
+                  type: "string",
+                  format: "binary",
+                  description:
+                    "Maximum file size: #{div(max_size, 1_048_576)} MB (#{max_size} bytes)."
+                }
+              }
+            }
+          }
+        }
+      },
+      responses: %{
+        "200" => %{description: "File uploaded successfully."},
+        "404" => response("Standalone upload not found.", "ErrorResponse"),
+        "422" => response("Invalid file upload.", "ErrorResponse")
+      }
     }
   end
 
   defp multipart_upload_operation(summary, description, max_size) do
     %{
-      tags: ["Admin"], summary: summary, description: description,
+      tags: ["Admin"],
+      summary: summary,
+      description: description,
       security: [%{BearerAuth: []}],
       parameters: [
-        %{name: "batch_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}},
-        %{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+        %{
+          name: "batch_id",
+          in: "path",
+          required: true,
+          schema: %{type: "string", format: "uuid"}
+        },
+        %{
+          name: "upload_id",
+          in: "path",
+          required: true,
+          schema: %{type: "string", format: "uuid"}
+        }
       ],
-      requestBody: %{required: true, content: %{"multipart/form-data" => %{schema: %{type: "object", required: ["file"], properties: %{file: %{type: "string", format: "binary", description: "Maximum file size: #{div(max_size, 1_048_576)} MB (#{max_size} bytes)."}}}}}},
-      responses: %{"200" => %{description: "File uploaded successfully."}, "404" => response("Upload not found.", "ErrorResponse"), "422" => response("Invalid file upload.", "ErrorResponse")}
+      requestBody: %{
+        required: true,
+        content: %{
+          "multipart/form-data" => %{
+            schema: %{
+              type: "object",
+              required: ["file"],
+              properties: %{
+                file: %{
+                  type: "string",
+                  format: "binary",
+                  description:
+                    "Maximum file size: #{div(max_size, 1_048_576)} MB (#{max_size} bytes)."
+                }
+              }
+            }
+          }
+        }
+      },
+      responses: %{
+        "200" => %{description: "File uploaded successfully."},
+        "404" => response("Upload not found.", "ErrorResponse"),
+        "422" => response("Invalid file upload.", "ErrorResponse")
+      }
     }
   end
 

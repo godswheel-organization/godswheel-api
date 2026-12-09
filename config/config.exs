@@ -53,7 +53,6 @@ config :ex_aws, :s3, virtual_host: true
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"
 
-
 config :godswheel, Oban,
   repo: GodsWheel.Repo,
   queues: [sermon_uploads: 5],

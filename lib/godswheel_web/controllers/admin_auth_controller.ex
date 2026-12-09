@@ -27,13 +27,19 @@ defmodule GodsWheelWeb.AdminAuthController do
     json(
       conn,
       Response.success(%{
-        message: "If an administrator account exists for that email, reset instructions will be sent."
+        message:
+          "If an administrator account exists for that email, reset instructions will be sent."
       })
     )
   end
 
   def forgot_password(conn, _params) do
-    Response.send_error(conn, :unprocessable_entity, "invalid_email", "A valid email is required.")
+    Response.send_error(
+      conn,
+      :unprocessable_entity,
+      "invalid_email",
+      "A valid email is required."
+    )
   end
 
   def reset_password(conn, %{"token" => token, "password" => password})
@@ -43,7 +49,13 @@ defmodule GodsWheelWeb.AdminAuthController do
         json(conn, Response.success(%{message: "Password has been reset successfully."}))
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
+        Response.send_changeset_error(
+          conn,
+          :unprocessable_entity,
+          changeset,
+          "invalid_password",
+          "The new password does not meet the requirements."
+        )
 
       _ ->
         Response.send_error(
@@ -64,7 +76,8 @@ defmodule GodsWheelWeb.AdminAuthController do
     )
   end
 
-  def me(conn, _params), do: json(conn, Response.success(admin_details(conn.assigns.current_user)))
+  def me(conn, _params),
+    do: json(conn, Response.success(admin_details(conn.assigns.current_user)))
 
   def logout(conn, _params) do
     :ok = Accounts.revoke_user_session(conn.assigns.current_session_id)
@@ -85,21 +98,47 @@ defmodule GodsWheelWeb.AdminAuthController do
            new
          ) do
       {:ok, _user} ->
-        json(conn, Response.success(%{message: "Password changed successfully. Other active sessions have been logged out."}))
+        json(
+          conn,
+          Response.success(%{
+            message: "Password changed successfully. Other active sessions have been logged out."
+          })
+        )
 
       {:error, :wrong_credentials} ->
-        Response.send_error(conn, :forbidden, "wrong_credentials", "The current password is incorrect.")
+        Response.send_error(
+          conn,
+          :forbidden,
+          "wrong_credentials",
+          "The current password is incorrect."
+        )
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
+        Response.send_changeset_error(
+          conn,
+          :unprocessable_entity,
+          changeset,
+          "invalid_password",
+          "The new password does not meet the requirements."
+        )
 
       _ ->
-        Response.send_error(conn, :server_error, "password_change_failed", "Unable to change your password right now.")
+        Response.send_error(
+          conn,
+          :server_error,
+          "password_change_failed",
+          "Unable to change your password right now."
+        )
     end
   end
 
   def change_password(conn, _params) do
-    Response.send_error(conn, :unprocessable_entity, "validation_error", "Provide current_password and new_password.")
+    Response.send_error(
+      conn,
+      :unprocessable_entity,
+      "validation_error",
+      "Provide current_password and new_password."
+    )
   end
 
   defp issue_session(conn, user) do
@@ -107,14 +146,23 @@ defmodule GodsWheelWeb.AdminAuthController do
 
     with {:ok, token, claims} <- JWT.sign(user, session_id),
          {:ok, _session} <- Accounts.create_user_session(user, session_id, token) do
-      json(conn, Response.success(%{
-        admin: admin_details(user),
-        access_token: token,
-        token_type: "Bearer",
-        issued_at: DateTime.from_unix!(claims["iat"], :second) |> DateTime.to_iso8601()
-      }))
+      json(
+        conn,
+        Response.success(%{
+          admin: admin_details(user),
+          access_token: token,
+          token_type: "Bearer",
+          issued_at: DateTime.from_unix!(claims["iat"], :second) |> DateTime.to_iso8601()
+        })
+      )
     else
-      _ -> Response.send_error(conn, :internal_server_error, "session_creation_failed", "Unable to create authenticated session.")
+      _ ->
+        Response.send_error(
+          conn,
+          :internal_server_error,
+          "session_creation_failed",
+          "Unable to create authenticated session."
+        )
     end
   end
 

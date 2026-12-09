@@ -76,7 +76,13 @@ defmodule GodsWheelWeb.AuthController do
         )
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
+        Response.send_changeset_error(
+          conn,
+          :unprocessable_entity,
+          changeset,
+          "invalid_password",
+          "The new password does not meet the requirements."
+        )
 
       {:error, _reason} ->
         Response.send_error(

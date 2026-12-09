@@ -19,7 +19,14 @@ defmodule GodsWheel.Sermons.PlaybackSession do
 
   def changeset(session, attrs) do
     session
-    |> cast(attrs, [:session_id, :user_id, :sermon_id, :listened_seconds, :listened_segments, :completed_at])
+    |> cast(attrs, [
+      :session_id,
+      :user_id,
+      :sermon_id,
+      :listened_seconds,
+      :listened_segments,
+      :completed_at
+    ])
     |> validate_required([:session_id, :user_id, :sermon_id, :listened_seconds])
     |> validate_number(:listened_seconds, greater_than_or_equal_to: 0)
     |> foreign_key_constraint(:user_id)

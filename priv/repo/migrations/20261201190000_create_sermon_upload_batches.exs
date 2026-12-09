@@ -13,7 +13,10 @@ defmodule GodsWheel.Repo.Migrations.CreateSermonUploadBatches do
 
     create table(:sermon_uploads, primary_key: false) do
       add :id, :binary_id, primary_key: true
-      add :batch_id, references(:sermon_upload_batches, type: :binary_id, on_delete: :delete_all), null: false
+
+      add :batch_id, references(:sermon_upload_batches, type: :binary_id, on_delete: :delete_all),
+        null: false
+
       add :status, :string, null: false, default: "pending"
       add :metadata, :map, null: false
       add :audio_key, :string, null: false

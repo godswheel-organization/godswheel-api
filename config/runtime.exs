@@ -270,4 +270,6 @@ end
 config :godswheel, GodsWheelWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
-config :godswheel, :bible_api_base_url, System.get_env("BIBLE_API_BASE_URL", "https://api.midvash.com/v1/parse")
+config :godswheel,
+       :bible_api_base_url,
+       System.get_env("BIBLE_API_BASE_URL", "https://api.midvash.com/v1/parse")

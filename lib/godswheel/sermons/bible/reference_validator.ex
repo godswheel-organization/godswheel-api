@@ -1,7 +1,8 @@
 defmodule GodsWheel.Sermons.Bible.ReferenceValidator do
   @moduledoc "Validates submitted scripture references against the configured Bible API."
 
-  defp base_url, do: Application.get_env(:godswheel, :bible_api_base_url, "https://api.midvash.com/v1/parse")
+  defp base_url,
+    do: Application.get_env(:godswheel, :bible_api_base_url, "https://api.midvash.com/v1/parse")
 
   def validate(references) when is_list(references) do
     Enum.reduce_while(references, :ok, fn reference, :ok ->
@@ -14,12 +15,23 @@ defmodule GodsWheel.Sermons.Bible.ReferenceValidator do
     end)
   end
 
-  defp normalize(%{"book" => book, "chapter" => chapter, "start_verse" => start_verse, "end_verse" => end_verse})
-       when is_binary(book) and is_integer(chapter) and is_integer(start_verse) and is_integer(end_verse) do
+  defp normalize(%{
+         "book" => book,
+         "chapter" => chapter,
+         "start_verse" => start_verse,
+         "end_verse" => end_verse
+       })
+       when is_binary(book) and is_integer(chapter) and is_integer(start_verse) and
+              is_integer(end_verse) do
     cond do
-      String.trim(book) == "" -> {:error, {:invalid_scripture, "book is required"}}
+      String.trim(book) == "" ->
+        {:error, {:invalid_scripture, "book is required"}}
+
       chapter < 1 or start_verse < 1 or end_verse < start_verse ->
-        {:error, {:invalid_scripture, "chapter and verses must be positive and end_verse must not precede start_verse"}}
+        {:error,
+         {:invalid_scripture,
+          "chapter and verses must be positive and end_verse must not precede start_verse"}}
+
       true ->
         verse_reference =
           if start_verse == end_verse do
@@ -32,7 +44,10 @@ defmodule GodsWheel.Sermons.Bible.ReferenceValidator do
     end
   end
 
-  defp normalize(_), do: {:error, {:invalid_scripture, "each reference requires book, chapter, start_verse and end_verse"}}
+  defp normalize(_),
+    do:
+      {:error,
+       {:invalid_scripture, "each reference requires book, chapter, start_verse and end_verse"}}
 
   defp validate_remote(reference) do
     request_options =
@@ -42,10 +57,15 @@ defmodule GodsWheel.Sermons.Bible.ReferenceValidator do
     case Req.get(base_url(), request_options) do
       {:ok, %{status: status, body: body}} when status in 200..299 ->
         if valid_response?(body), do: :ok, else: {:error, {:invalid_scripture, reference}}
+
       {:ok, %{status: status}} when status in 400..499 ->
         {:error, {:invalid_scripture, reference}}
-      {:ok, _response} -> {:error, :bible_api_unavailable}
-      {:error, _reason} -> {:error, :bible_api_unavailable}
+
+      {:ok, _response} ->
+        {:error, :bible_api_unavailable}
+
+      {:error, _reason} ->
+        {:error, :bible_api_unavailable}
     end
   end
 

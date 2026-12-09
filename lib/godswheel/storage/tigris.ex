@@ -75,7 +75,9 @@ defmodule GodsWheel.Storage.Tigris do
   def delete_object(object_key) when is_binary(object_key) do
     with {:ok, config} <- storage_config(),
          {:ok, object_key} <- normalize_object_key(object_key),
-         {:ok, _result} <- ExAws.S3.delete_object(config.bucket, object_key) |> ExAws.request(ex_aws_config(config)) do
+         {:ok, _result} <-
+           ExAws.S3.delete_object(config.bucket, object_key)
+           |> ExAws.request(ex_aws_config(config)) do
       :ok
     else
       {:error, reason} -> {:error, reason}

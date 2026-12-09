@@ -19,7 +19,9 @@ defmodule GodsWheel.Sermons.UploadBatches do
         {:error, {:invalid_batch, "A batch must contain between 1 and 5 sermons."}}
 
       not valid_batch_metadata?(metadata) ->
-        {:error, {:invalid_batch, "Batch metadata must contain a language, an existing speaker UUID, and at least one existing category UUID."}}
+        {:error,
+         {:invalid_batch,
+          "Batch metadata must contain a language, an existing speaker UUID, and at least one existing category UUID."}}
 
       true ->
         with :ok <- validate_sermons(sermons),
@@ -36,10 +38,14 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
     cond do
       not valid_single_metadata?(metadata) ->
-        {:error, {:invalid_sermon_upload, "Metadata must contain a language, an existing speaker UUID, and at least one existing category UUID."}}
+        {:error,
+         {:invalid_sermon_upload,
+          "Metadata must contain a language, an existing speaker UUID, and at least one existing category UUID."}}
 
       not is_map(sermon) or not valid_sermon?(sermon) ->
-        {:error, {:invalid_sermon_upload, "The sermon requires a title, description, audio declaration, at least one scripture reference, and valid publication details."}}
+        {:error,
+         {:invalid_sermon_upload,
+          "The sermon requires a title, description, audio declaration, at least one scripture reference, and valid publication details."}}
 
       true ->
         with :ok <- validate_references(Map.get(sermon, "scriptures", [])),
@@ -51,7 +57,8 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
   def create_single(_), do: {:error, {:invalid_sermon_upload, "Invalid sermon upload payload."}}
 
-  def upload_single_file(upload_id, kind, %Plug.Upload{} = file) when kind in [:audio, :thumbnail] do
+  def upload_single_file(upload_id, kind, %Plug.Upload{} = file)
+      when kind in [:audio, :thumbnail] do
     with %SermonUpload{batch_id: nil} = upload <- Repo.get(SermonUpload, upload_id),
          {:ok, key, content_type, expected_size} <- upload_target(upload, kind),
          {:ok, actual_size} <- file_size(file.path),
@@ -69,23 +76,36 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
   def finalize_single(upload_id) do
     case Repo.get(SermonUpload, upload_id) do
-      %SermonUpload{batch_id: nil, status: status} = upload when status in ["pending", "failed"] ->
+      %SermonUpload{batch_id: nil, status: status} = upload
+      when status in ["pending", "failed"] ->
         with :ok <- Storage.object_exists?(upload.audio_key, upload.audio_size),
              :ok <- maybe_verify_thumbnail(upload),
              {:ok, _job} <- Oban.insert(SermonUploadWorker.new(%{upload_id: upload.id})) do
           Repo.update(Ecto.Changeset.change(upload, status: "queued"))
         end
-      %SermonUpload{batch_id: nil, status: status} when status in ["queued", "processing", "completed"] ->
+
+      %SermonUpload{batch_id: nil, status: status}
+      when status in ["queued", "processing", "completed"] ->
         {:ok, Repo.get!(SermonUpload, upload_id)}
-      nil -> {:error, :not_found}
-      _ -> {:error, :invalid_upload_state}
+
+      nil ->
+        {:error, :not_found}
+
+      _ ->
+        {:error, :invalid_upload_state}
     end
   end
 
-  defp valid_single_metadata?(%{"language" => language, "speaker" => speaker_id, "categories" => categories})
-       when is_binary(language) and is_binary(speaker_id) and is_list(categories) and categories != [] do
+  defp valid_single_metadata?(%{
+         "language" => language,
+         "speaker" => speaker_id,
+         "categories" => categories
+       })
+       when is_binary(language) and is_binary(speaker_id) and is_list(categories) and
+              categories != [] do
     String.trim(language) != "" and String.length(language) <= 100 and valid_uuid?(speaker_id) and
-      Enum.all?(categories, &valid_uuid?/1) and length(categories) == length(Enum.uniq(categories))
+      Enum.all?(categories, &valid_uuid?/1) and
+      length(categories) == length(Enum.uniq(categories))
   end
 
   defp valid_single_metadata?(_), do: false
@@ -100,22 +120,41 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
       audio = item["audio"]
       id = Ecto.UUID.generate()
-      audio_key = "sermon-uploads/standalone/#{id}/audio#{String.downcase(Path.extname(audio["filename"]))}"
+
+      audio_key =
+        "sermon-uploads/standalone/#{id}/audio#{String.downcase(Path.extname(audio["filename"]))}"
+
       thumbnail = item["thumbnail"]
-      thumbnail_key = if thumbnail, do: "sermon-uploads/standalone/#{id}/thumbnail#{String.downcase(Path.extname(thumbnail["filename"]))}"
+
+      thumbnail_key =
+        if thumbnail,
+          do:
+            "sermon-uploads/standalone/#{id}/thumbnail#{String.downcase(Path.extname(thumbnail["filename"]))}"
+
       metadata = %{
-        "title" => item["title"], "description" => item["description"], "source" => item["source"],
-        "language" => batch_metadata["language"], "speaker_id" => speaker.id,
-        "category_ids" => Enum.map(categories, & &1.id), "scriptures" => Map.get(item, "scriptures", []),
-        "publication" => item["publication"], "scheduled_date" => item["scheduled_date"],
+        "title" => item["title"],
+        "description" => item["description"],
+        "source" => item["source"],
+        "language" => batch_metadata["language"],
+        "speaker_id" => speaker.id,
+        "category_ids" => Enum.map(categories, & &1.id),
+        "scriptures" => Map.get(item, "scriptures", []),
+        "publication" => item["publication"],
+        "scheduled_date" => item["scheduled_date"],
         "scheduled_time" => item["scheduled_time"]
       }
-      Repo.insert!(SermonUpload.changeset(%SermonUpload{id: id}, %{
-        metadata: metadata, audio_key: audio_key,
-        audio_content_type: audio["content_type"], audio_size: audio["size"],
-        thumbnail_key: thumbnail_key, thumbnail_content_type: thumbnail && thumbnail["content_type"],
-        thumbnail_size: thumbnail && thumbnail["size"]
-      }))
+
+      Repo.insert!(
+        SermonUpload.changeset(%SermonUpload{id: id}, %{
+          metadata: metadata,
+          audio_key: audio_key,
+          audio_content_type: audio["content_type"],
+          audio_size: audio["size"],
+          thumbnail_key: thumbnail_key,
+          thumbnail_content_type: thumbnail && thumbnail["content_type"],
+          thumbnail_size: thumbnail && thumbnail["size"]
+        })
+      )
     end)
     |> case do
       {:ok, upload} -> {:ok, upload}
@@ -142,20 +181,32 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
   def finalize(batch_id) do
     case Repo.get(SermonUploadBatch, batch_id) do
-      nil -> {:error, :not_found}
+      nil ->
+        {:error, :not_found}
+
       batch ->
         uploads = Repo.all(from upload in SermonUpload, where: upload.batch_id == ^batch.id)
 
         cond do
-          batch.status == "deleting" -> {:error, :batch_expired}
-          Enum.all?(uploads, &(&1.status in ["queued", "processing", "completed"])) -> {:ok, batch}
-          true -> enqueue_uploads(batch, uploads)
+          batch.status == "deleting" ->
+            {:error, :batch_expired}
+
+          Enum.all?(uploads, &(&1.status in ["queued", "processing", "completed"])) ->
+            {:ok, batch}
+
+          true ->
+            enqueue_uploads(batch, uploads)
         end
     end
   end
 
-  defp valid_batch_metadata?(%{"language" => language, "speaker" => speaker_id, "categories" => categories})
-       when is_binary(language) and is_binary(speaker_id) and is_list(categories) and categories != [] do
+  defp valid_batch_metadata?(%{
+         "language" => language,
+         "speaker" => speaker_id,
+         "categories" => categories
+       })
+       when is_binary(language) and is_binary(speaker_id) and is_list(categories) and
+              categories != [] do
     String.trim(language) != "" and String.length(language) <= 100 and
       valid_uuid?(speaker_id) and Enum.all?(categories, &valid_uuid?/1) and
       length(categories) == length(Enum.uniq(categories))
@@ -166,7 +217,14 @@ defmodule GodsWheel.Sermons.UploadBatches do
   defp validate_sermons(sermons) do
     Enum.reduce_while(sermons, :ok, fn item, :ok ->
       valid = is_map(item) and valid_sermon?(item)
-      if valid, do: {:cont, :ok}, else: {:halt, {:error, {:invalid_sermon_upload, "Each sermon requires a title, audio declaration, scriptures list, and valid publication details."}}}
+
+      if valid,
+        do: {:cont, :ok},
+        else:
+          {:halt,
+           {:error,
+            {:invalid_sermon_upload,
+             "Each sermon requires a title, audio declaration, scriptures list, and valid publication details."}}}
     end)
   end
 
@@ -174,21 +232,30 @@ defmodule GodsWheel.Sermons.UploadBatches do
     title = item["title"]
     description = item["description"]
     scriptures = item["scriptures"]
+
     is_binary(title) and String.trim(title) != "" and String.length(title) <= 200 and
-      is_binary(description) and String.trim(description) != "" and String.length(description) <= 1_000 and
+      is_binary(description) and String.trim(description) != "" and
+      String.length(description) <= 1_000 and
       (is_nil(item["source"]) or is_binary(item["source"])) and
       is_list(scriptures) and scriptures != [] and valid_audio?(item["audio"]) and
       valid_thumbnail?(item["thumbnail"]) and valid_publication?(item)
   end
 
-  defp valid_publication?(%{"publication" => publication}) when publication in ["draft", "published"], do: true
-  defp valid_publication?(%{"publication" => "scheduled", "scheduled_date" => date, "scheduled_time" => time})
+  defp valid_publication?(%{"publication" => publication})
+       when publication in ["draft", "published"], do: true
+
+  defp valid_publication?(%{
+         "publication" => "scheduled",
+         "scheduled_date" => date,
+         "scheduled_time" => time
+       })
        when is_binary(date) and is_binary(time) do
     case scheduled_datetime(date, time) do
       {:ok, datetime} -> DateTime.compare(datetime, DateTime.utc_now()) == :gt
       _ -> false
     end
   end
+
   defp valid_publication?(_), do: false
 
   defp scheduled_datetime(date, time) do
@@ -205,21 +272,30 @@ defmodule GodsWheel.Sermons.UploadBatches do
         hour = String.to_integer(hour) |> rem(12)
         hour = if String.upcase(period) == "PM", do: hour + 12, else: hour
         Time.new(hour, String.to_integer(minute), 0)
-      _ -> {:error, :invalid_time}
+
+      _ ->
+        {:error, :invalid_time}
     end
   end
 
   defp valid_audio?(%{"filename" => filename, "content_type" => type, "size" => size})
-       when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and size <= @max_audio_size do
-    Map.get(@audio_types, String.downcase(Path.extname(filename))) == type and type in Map.values(@audio_types)
+       when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and
+              size <= @max_audio_size do
+    Map.get(@audio_types, String.downcase(Path.extname(filename))) == type and
+      type in Map.values(@audio_types)
   end
+
   defp valid_audio?(_), do: false
 
   defp valid_thumbnail?(nil), do: true
+
   defp valid_thumbnail?(%{"filename" => filename, "content_type" => type, "size" => size})
-       when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and size <= @max_thumbnail_size do
-    String.downcase(Path.extname(filename)) in [".jpg", ".jpeg", ".png", ".webp"] and type in @image_types
+       when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and
+              size <= @max_thumbnail_size do
+    String.downcase(Path.extname(filename)) in [".jpg", ".jpeg", ".png", ".webp"] and
+      type in @image_types
   end
+
   defp valid_thumbnail?(_), do: false
 
   defp valid_uuid?(value) when is_binary(value), do: match?({:ok, _}, Ecto.UUID.cast(value))
@@ -243,13 +319,19 @@ defmodule GodsWheel.Sermons.UploadBatches do
       categories = Repo.all(from category in Category, where: category.id in ^category_ids)
       if length(categories) != length(category_ids), do: Repo.rollback(:invalid_categories)
 
-      batch = Repo.insert!(SermonUploadBatch.changeset(%SermonUploadBatch{}, %{total_count: length(sermons)}))
-      uploads = Enum.map(sermons, fn item ->
-        case create_upload(batch, batch_metadata, speaker, categories, item) do
-          {:ok, upload, files} -> %{upload_id: upload.id, upload: upload, files: files}
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
+      batch =
+        Repo.insert!(
+          SermonUploadBatch.changeset(%SermonUploadBatch{}, %{total_count: length(sermons)})
+        )
+
+      uploads =
+        Enum.map(sermons, fn item ->
+          case create_upload(batch, batch_metadata, speaker, categories, item) do
+            {:ok, upload, files} -> %{upload_id: upload.id, upload: upload, files: files}
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+
       %{batch: batch, uploads: uploads}
     end)
     |> case do
@@ -261,31 +343,54 @@ defmodule GodsWheel.Sermons.UploadBatches do
   defp create_upload(batch, batch_metadata, speaker, categories, item) do
     audio = item["audio"]
     id = Ecto.UUID.generate()
-    audio_key = "sermon-uploads/#{batch.id}/#{id}/audio#{String.downcase(Path.extname(audio["filename"]))}"
+
+    audio_key =
+      "sermon-uploads/#{batch.id}/#{id}/audio#{String.downcase(Path.extname(audio["filename"]))}"
+
     thumbnail = item["thumbnail"]
-    thumbnail_key = if thumbnail, do: "sermon-uploads/#{batch.id}/#{id}/thumbnail#{String.downcase(Path.extname(thumbnail["filename"]))}"
+
+    thumbnail_key =
+      if thumbnail,
+        do:
+          "sermon-uploads/#{batch.id}/#{id}/thumbnail#{String.downcase(Path.extname(thumbnail["filename"]))}"
 
     metadata = %{
-      "title" => item["title"], "description" => item["description"], "source" => item["source"],
-      "language" => batch_metadata["language"], "speaker_id" => speaker.id,
-      "category_ids" => Enum.map(categories, & &1.id), "scriptures" => Map.get(item, "scriptures", []),
-      "publication" => item["publication"], "scheduled_date" => item["scheduled_date"],
+      "title" => item["title"],
+      "description" => item["description"],
+      "source" => item["source"],
+      "language" => batch_metadata["language"],
+      "speaker_id" => speaker.id,
+      "category_ids" => Enum.map(categories, & &1.id),
+      "scriptures" => Map.get(item, "scriptures", []),
+      "publication" => item["publication"],
+      "scheduled_date" => item["scheduled_date"],
       "scheduled_time" => item["scheduled_time"]
     }
 
-    with {:ok, upload} <- Repo.insert(SermonUpload.changeset(%SermonUpload{}, %{
-      batch_id: batch.id, metadata: metadata, audio_key: audio_key,
-      audio_content_type: audio["content_type"], audio_size: audio["size"],
-      thumbnail_key: thumbnail_key, thumbnail_content_type: thumbnail && thumbnail["content_type"],
-      thumbnail_size: thumbnail && thumbnail["size"]
-    })) do
+    with {:ok, upload} <-
+           Repo.insert(
+             SermonUpload.changeset(%SermonUpload{}, %{
+               batch_id: batch.id,
+               metadata: metadata,
+               audio_key: audio_key,
+               audio_content_type: audio["content_type"],
+               audio_size: audio["size"],
+               thumbnail_key: thumbnail_key,
+               thumbnail_content_type: thumbnail && thumbnail["content_type"],
+               thumbnail_size: thumbnail && thumbnail["size"]
+             })
+           ) do
       {:ok, upload, %{upload_id: upload.id}}
     end
   end
 
-  defp upload_target(upload, :audio), do: {:ok, upload.audio_key, upload.audio_content_type, upload.audio_size}
+  defp upload_target(upload, :audio),
+    do: {:ok, upload.audio_key, upload.audio_content_type, upload.audio_size}
+
   defp upload_target(%{thumbnail_key: nil}, :thumbnail), do: {:error, :thumbnail_not_declared}
-  defp upload_target(upload, :thumbnail), do: {:ok, upload.thumbnail_key, upload.thumbnail_content_type, upload.thumbnail_size}
+
+  defp upload_target(upload, :thumbnail),
+    do: {:ok, upload.thumbnail_key, upload.thumbnail_content_type, upload.thumbnail_size}
 
   defp file_size(path) do
     case File.stat(path) do
@@ -296,6 +401,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
   defp validate_uploaded_file(file, kind, expected_type, expected_size, actual_size) do
     allowed = if kind == :audio, do: Map.values(@audio_types), else: @image_types
+
     cond do
       file.content_type != expected_type -> {:error, :content_type_mismatch}
       expected_type not in allowed -> {:error, :unsupported_content_type}
@@ -308,8 +414,13 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
   defp enqueue_uploads(batch, uploads) do
     Repo.transaction(fn ->
-      locked_batch = Repo.one!(from current in SermonUploadBatch, where: current.id == ^batch.id, lock: "FOR UPDATE")
+      locked_batch =
+        Repo.one!(
+          from current in SermonUploadBatch, where: current.id == ^batch.id, lock: "FOR UPDATE"
+        )
+
       if locked_batch.status == "deleting", do: Repo.rollback(:batch_expired)
+
       Enum.each(uploads, fn upload ->
         if upload.status not in ["queued", "processing", "completed"] do
           with :ok <- Storage.object_exists?(upload.audio_key, upload.audio_size),
@@ -321,6 +432,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
           end
         end
       end)
+
       Repo.update!(Ecto.Changeset.change(locked_batch, status: "processing"))
     end)
     |> case do
@@ -330,5 +442,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
   end
 
   defp maybe_verify_thumbnail(%{thumbnail_key: nil}), do: :ok
-  defp maybe_verify_thumbnail(upload), do: Storage.object_exists?(upload.thumbnail_key, upload.thumbnail_size)
+
+  defp maybe_verify_thumbnail(upload),
+    do: Storage.object_exists?(upload.thumbnail_key, upload.thumbnail_size)
 end

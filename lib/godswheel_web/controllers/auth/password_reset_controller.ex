@@ -29,7 +29,13 @@ defmodule GodsWheelWeb.PasswordResetController do
         json(conn, Response.success(%{message: "Password has been reset successfully."}))
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        Response.send_changeset_error(conn, :unprocessable_entity, changeset, "invalid_password", "The new password does not meet the requirements.")
+        Response.send_changeset_error(
+          conn,
+          :unprocessable_entity,
+          changeset,
+          "invalid_password",
+          "The new password does not meet the requirements."
+        )
 
       {:error, _reason} ->
         Response.send_error(

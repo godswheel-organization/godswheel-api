@@ -9,8 +9,12 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"upload_id" => upload_id}}) do
     case Repo.get(SermonUpload, upload_id) do
-      nil -> :ok
-      %{status: "completed"} -> :ok
+      nil ->
+        :ok
+
+      %{status: "completed"} ->
+        :ok
+
       upload ->
         Repo.update!(Ecto.Changeset.change(upload, status: "processing"))
         create_sermon(upload)
@@ -27,7 +31,9 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
       _ = sermon
       :ok
     else
-      {:error, :bible_api_unavailable} -> {:error, :bible_api_unavailable}
+      {:error, :bible_api_unavailable} ->
+        {:error, :bible_api_unavailable}
+
       {:error, reason} ->
         mark_failed(upload, reason)
         {:error, reason}
@@ -40,40 +46,60 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
         %Sermon{} = sermon ->
           Repo.update!(Ecto.Changeset.change(upload, status: "completed", sermon_id: sermon.id))
           sermon
+
         nil ->
           category_ids = Map.get(metadata, "category_ids", [])
           categories = Repo.all(from category in Category, where: category.id in ^category_ids)
-          if length(categories) != length(Enum.uniq(category_ids)), do: Repo.rollback(:invalid_categories)
 
-          scripture_records = Enum.map(scriptures, fn attrs ->
-            attrs = %{
-              book: attrs["book"], chapter: attrs["chapter"],
-              start_verse: attrs["start_verse"], end_verse: attrs["end_verse"]
-            }
-            case Repo.insert(%Scripture{} |> Scripture.changeset(attrs), on_conflict: :nothing,
-                   conflict_target: [:book, :chapter, :start_verse, :end_verse], returning: true) do
-              {:ok, scripture} when not is_nil(scripture.id) -> scripture
-              {:ok, _} -> Repo.get_by!(Scripture, attrs)
-              {:error, changeset} -> Repo.rollback(changeset)
-            end
-          end)
+          if length(categories) != length(Enum.uniq(category_ids)),
+            do: Repo.rollback(:invalid_categories)
+
+          scripture_records =
+            Enum.map(scriptures, fn attrs ->
+              attrs = %{
+                book: attrs["book"],
+                chapter: attrs["chapter"],
+                start_verse: attrs["start_verse"],
+                end_verse: attrs["end_verse"]
+              }
+
+              case Repo.insert(%Scripture{} |> Scripture.changeset(attrs),
+                     on_conflict: :nothing,
+                     conflict_target: [:book, :chapter, :start_verse, :end_verse],
+                     returning: true
+                   ) do
+                {:ok, scripture} when not is_nil(scripture.id) -> scripture
+                {:ok, _} -> Repo.get_by!(Scripture, attrs)
+                {:error, changeset} -> Repo.rollback(changeset)
+              end
+            end)
 
           title = String.trim(metadata["title"])
           slug = slugify(title) <> "-" <> String.slice(upload.id, 0, 8)
           published_at = publication_datetime(metadata)
 
-          changeset = Sermon.changeset(%Sermon{}, %{
-            title: title, slug: slug, description: metadata["description"],
-            source: metadata["source"], audio_url: upload.audio_key,
-            thumbnail_url: upload.thumbnail_key, language: metadata["language"],
-            speaker_id: metadata["speaker_id"], published_at: published_at,
-            sermon_upload_id: upload.id
-          })
-          |> Ecto.Changeset.put_assoc(:categories, categories)
-          |> Ecto.Changeset.put_assoc(:scriptures, scripture_records)
+          changeset =
+            Sermon.changeset(%Sermon{}, %{
+              title: title,
+              slug: slug,
+              description: metadata["description"],
+              source: metadata["source"],
+              audio_url: upload.audio_key,
+              thumbnail_url: upload.thumbnail_key,
+              language: metadata["language"],
+              speaker_id: metadata["speaker_id"],
+              published_at: published_at,
+              sermon_upload_id: upload.id
+            })
+            |> Ecto.Changeset.put_assoc(:categories, categories)
+            |> Ecto.Changeset.put_assoc(:scriptures, scripture_records)
 
           sermon = Repo.insert!(changeset)
-          Repo.update!(Ecto.Changeset.change(upload, status: "completed", sermon_id: sermon.id, error: nil))
+
+          Repo.update!(
+            Ecto.Changeset.change(upload, status: "completed", sermon_id: sermon.id, error: nil)
+          )
+
           sermon
       end
     end)
@@ -85,9 +111,14 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
 
   defp publication_datetime(%{"publication" => "published"}), do: DateTime.utc_now()
 
-  defp publication_datetime(%{"publication" => "scheduled", "scheduled_date" => date, "scheduled_time" => time}) do
+  defp publication_datetime(%{
+         "publication" => "scheduled",
+         "scheduled_date" => date,
+         "scheduled_time" => time
+       }) do
     with {:ok, parsed_date} <- Date.from_iso8601(date),
-         [_, hour, minute, period] <- Regex.run(~r/^(0[1-9]|1[0-2]):([0-5][0-9])\s(AM|PM)$/i, String.trim(time)),
+         [_, hour, minute, period] <-
+           Regex.run(~r/^(0[1-9]|1[0-2]):([0-5][0-9])\s(AM|PM)$/i, String.trim(time)),
          hour <- String.to_integer(hour) |> rem(12),
          hour <- if(String.upcase(period) == "PM", do: hour + 12, else: hour),
          {:ok, parsed_time} <- Time.new(hour, String.to_integer(minute), 0),
@@ -105,11 +136,17 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
     |> String.downcase()
     |> String.replace(~r/[^a-z0-9]+/u, "-")
     |> String.trim("-")
-    |> case do "" -> "sermon"; slug -> slug end
+    |> case do
+      "" -> "sermon"
+      slug -> slug
+    end
   end
 
   defp mark_failed(upload, reason) do
-    Repo.update(Ecto.Changeset.change(upload, status: "failed", error: %{message: inspect(reason)}))
+    Repo.update(
+      Ecto.Changeset.change(upload, status: "failed", error: %{message: inspect(reason)})
+    )
+
     if upload.batch_id, do: update_batch(upload.batch_id)
   end
 
@@ -117,12 +154,21 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
     uploads = Repo.all(from upload in SermonUpload, where: upload.batch_id == ^batch_id)
     completed = Enum.count(uploads, &(&1.status == "completed"))
     failed = Enum.count(uploads, &(&1.status == "failed"))
-    status = cond do
-      completed + failed == length(uploads) and failed == 0 -> "completed"
-      completed + failed == length(uploads) -> "completed_with_errors"
-      true -> "processing"
-    end
+
+    status =
+      cond do
+        completed + failed == length(uploads) and failed == 0 -> "completed"
+        completed + failed == length(uploads) -> "completed_with_errors"
+        true -> "processing"
+      end
+
     Repo.update_all(from(batch in SermonUploadBatch, where: batch.id == ^batch_id),
-      set: [completed_count: completed, failed_count: failed, status: status, updated_at: DateTime.utc_now()])
+      set: [
+        completed_count: completed,
+        failed_count: failed,
+        status: status,
+        updated_at: DateTime.utc_now()
+      ]
+    )
   end
 end

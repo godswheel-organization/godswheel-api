@@ -22,8 +22,19 @@ defmodule GodsWheel.Sermons.SermonUpload do
 
   def changeset(upload, attrs) do
     upload
-    |> cast(attrs, [:batch_id, :status, :metadata, :audio_key, :audio_content_type,
-      :audio_size, :thumbnail_key, :thumbnail_content_type, :thumbnail_size, :sermon_id, :error])
+    |> cast(attrs, [
+      :batch_id,
+      :status,
+      :metadata,
+      :audio_key,
+      :audio_content_type,
+      :audio_size,
+      :thumbnail_key,
+      :thumbnail_content_type,
+      :thumbnail_size,
+      :sermon_id,
+      :error
+    ])
     |> validate_required([:status, :metadata, :audio_key, :audio_content_type, :audio_size])
     |> validate_number(:audio_size, greater_than: 0)
     |> validate_number(:thumbnail_size, greater_than: 0)

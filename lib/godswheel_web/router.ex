@@ -70,6 +70,7 @@ defmodule GodsWheelWeb.Router do
     post "/sermons/:id/bookmark", Sermon.SermonUserController, :create_bookmark
     delete "/sermons/:id/bookmark", Sermon.SermonUserController, :delete_bookmark
     get "/sermon-bookmarks", Sermon.SermonUserController, :bookmarks
+    post "/sermons/:sermon_id/reports", Sermon.SermonReportController, :create
   end
 
   scope "/api/v1/admin", GodsWheelWeb do
@@ -84,6 +85,10 @@ defmodule GodsWheelWeb.Router do
     pipe_through [:api, :authenticated_api, :admin_api]
 
     get "/auth/me", AdminAuthController, :me
+    get "/sermon-reports", Admin.SermonReportController, :index
+    get "/sermon-reports/:id", Admin.SermonReportController, :show
+    patch "/sermon-reports/:id", Admin.SermonReportController, :update
+    delete "/sermon-reports/:id", Admin.SermonReportController, :delete
     post "/categories", Admin.CategoryController, :create
     patch "/categories/:id", Admin.CategoryController, :update
     delete "/categories/:id", Admin.CategoryController, :delete
@@ -101,11 +106,22 @@ defmodule GodsWheelWeb.Router do
     delete "/sermons/bulk", Sermon.SermonController, :bulk_delete
     post "/sermons/uploads", Admin.SermonUploadController, :create_single
     post "/sermons/uploads/:upload_id/audio", Admin.SermonUploadController, :upload_single_audio
-    post "/sermons/uploads/:upload_id/thumbnail", Admin.SermonUploadController, :upload_single_thumbnail
+
+    post "/sermons/uploads/:upload_id/thumbnail",
+         Admin.SermonUploadController,
+         :upload_single_thumbnail
+
     post "/sermons/uploads/:upload_id/finalize", Admin.SermonUploadController, :finalize_single
     post "/sermon-upload-batches", Admin.SermonUploadController, :create
-    post "/sermon-upload-batches/:batch_id/sermons/:upload_id/audio", Admin.SermonUploadController, :upload_audio
-    post "/sermon-upload-batches/:batch_id/sermons/:upload_id/thumbnail", Admin.SermonUploadController, :upload_thumbnail
+
+    post "/sermon-upload-batches/:batch_id/sermons/:upload_id/audio",
+         Admin.SermonUploadController,
+         :upload_audio
+
+    post "/sermon-upload-batches/:batch_id/sermons/:upload_id/thumbnail",
+         Admin.SermonUploadController,
+         :upload_thumbnail
+
     post "/sermon-upload-batches/:id/finalize", Admin.SermonUploadController, :finalize
   end
 

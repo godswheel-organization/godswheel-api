@@ -16,8 +16,9 @@ defmodule GodsWheel.Storage do
     end
   end
 
+  def upload_file(local_path, key, content_type),
+    do: adapter().upload_file(local_path, key, content_type)
 
-  def upload_file(local_path, key, content_type), do: adapter().upload_file(local_path, key, content_type)
   def object_exists?(key, expected_size), do: adapter().object_exists?(key, expected_size)
   def delete_object(key), do: adapter().delete_object(key)
 

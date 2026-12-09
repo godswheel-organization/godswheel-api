@@ -18,7 +18,9 @@ defmodule GodsWheel.Admin.Dashboard do
       plays_this_week: qualifying_plays_query(week_start, week_end) |> Repo.aggregate(:count),
       new_listeners_this_week:
         Repo.aggregate(
-          from(user in User, where: user.inserted_at >= ^week_start and user.inserted_at < ^week_end),
+          from(user in User,
+            where: user.inserted_at >= ^week_start and user.inserted_at < ^week_end
+          ),
           :count,
           :id
         )
@@ -44,7 +46,10 @@ defmodule GodsWheel.Admin.Dashboard do
         |> Enum.group_by(& &1.day)
         |> Enum.map(fn {day, entries} ->
           plays = Enum.count(entries, &(&1.listened_seconds >= @minimum_play_seconds))
-          completed = Enum.count(entries, &(&1.listened_seconds >= @minimum_play_seconds and &1.completed))
+
+          completed =
+            Enum.count(entries, &(&1.listened_seconds >= @minimum_play_seconds and &1.completed))
+
           seconds = Enum.reduce(entries, 0, &(&1.listened_seconds + &2))
 
           %{
@@ -149,7 +154,7 @@ defmodule GodsWheel.Admin.Dashboard do
         completed_at =
           if listened_seconds >= ceil(sermon.duration_seconds * @completion_threshold) do
             session.completed_at ||
-              (DateTime.utc_now() |> DateTime.truncate(:microsecond))
+              DateTime.utc_now() |> DateTime.truncate(:microsecond)
           else
             session.completed_at
           end
@@ -201,7 +206,9 @@ defmodule GodsWheel.Admin.Dashboard do
     intervals
     |> Enum.sort_by(&hd/1)
     |> Enum.reduce([], fn
-      interval, [] -> [interval]
+      interval, [] ->
+        [interval]
+
       [start_seconds, end_seconds], [[previous_start, previous_end] | rest]
       when start_seconds <= previous_end ->
         [[previous_start, max(previous_end, end_seconds)] | rest]
@@ -236,17 +243,24 @@ defmodule GodsWheel.Admin.Dashboard do
 
   defp period_bounds(nil), do: {:ok, current_week_bounds()}
   defp period_bounds("this_week"), do: {:ok, current_week_bounds()}
-  defp period_bounds("last_30_days"), do: {:ok, {DateTime.add(DateTime.utc_now(), -30, :day), DateTime.utc_now()}}
+
+  defp period_bounds("last_30_days"),
+    do: {:ok, {DateTime.add(DateTime.utc_now(), -30, :day), DateTime.utc_now()}}
+
   defp period_bounds(_), do: {:error, :invalid_period}
 
   defp positive_integer(nil, default, _max), do: {:ok, default}
-  defp positive_integer(value, _default, max) when is_integer(value) and value > 0 and value <= max, do: {:ok, value}
+
+  defp positive_integer(value, _default, max)
+       when is_integer(value) and value > 0 and value <= max, do: {:ok, value}
+
   defp positive_integer(value, _default, max) when is_binary(value) do
     case Integer.parse(value) do
       {number, ""} when number > 0 and number <= max -> {:ok, number}
       _ -> {:error, :invalid_limit}
     end
   end
+
   defp positive_integer(_, _, _), do: {:error, :invalid_limit}
 
   defp cast_uuid(value) when is_binary(value), do: Ecto.UUID.cast(value)

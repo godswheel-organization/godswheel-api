@@ -11,7 +11,12 @@ defmodule GodsWheelWeb.Sermon.CategoryController do
         json(conn, Response.success(%{category_id: category_id, sermon_count: count}))
 
       {:error, :invalid_category_id} ->
-        Response.send_error(conn, :unprocessable_entity, "invalid_category_id", "The category ID must be a valid UUID.")
+        Response.send_error(
+          conn,
+          :unprocessable_entity,
+          "invalid_category_id",
+          "The category ID must be a valid UUID."
+        )
 
       {:error, :category_not_found} ->
         Response.send_error(conn, :not_found, "category_not_found", "Category not found.")

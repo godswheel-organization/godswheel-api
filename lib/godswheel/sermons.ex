@@ -592,7 +592,12 @@ defmodule GodsWheel.Sermons do
          {:ok, sort} <- catalogue_sort(params),
          {:ok, order} <- catalogue_order(params) do
       query = from(speaker in Speaker) |> apply_name_search(search)
-      query = if affiliation, do: where(query, [speaker], ilike(speaker.affiliation, ^"%#{affiliation}%")), else: query
+
+      query =
+        if affiliation,
+          do: where(query, [speaker], ilike(speaker.affiliation, ^"%#{affiliation}%")),
+          else: query
+
       total_entries = Repo.aggregate(query, :count, :id)
 
       entries =
@@ -619,14 +624,22 @@ defmodule GodsWheel.Sermons do
   def update_category(id, attrs) do
     with {:ok, category} <- get_category(id) do
       attrs = stringify_keys(attrs)
-      attrs = if Map.has_key?(attrs, "name") and not Map.has_key?(attrs, "slug"), do: Map.put(attrs, "slug", category_slug(attrs["name"])), else: attrs
+
+      attrs =
+        if Map.has_key?(attrs, "name") and not Map.has_key?(attrs, "slug"),
+          do: Map.put(attrs, "slug", category_slug(attrs["name"])),
+          else: attrs
+
       category |> Category.changeset(attrs) |> Repo.update()
     end
   end
 
   def delete_category(id) do
     with {:ok, category} <- get_category(id) do
-      if Repo.exists?(from association in "sermon_categories", where: field(association, :category_id) == ^category.id) do
+      if Repo.exists?(
+           from association in "sermon_categories",
+             where: field(association, :category_id) == ^category.id
+         ) do
         {:error, :in_use}
       else
         Repo.delete(category)
@@ -686,13 +699,21 @@ defmodule GodsWheel.Sermons do
   end
 
   defp category_slug(name) do
-    slug = name |> to_string() |> String.trim() |> String.downcase() |> String.replace(~r/[^a-z0-9]+/u, "-") |> String.trim("-")
+    slug =
+      name
+      |> to_string()
+      |> String.trim()
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9]+/u, "-")
+      |> String.trim("-")
+
     if slug == "", do: "category", else: slug
   end
 
-  defp stringify_keys(attrs) when is_map(attrs), do: Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
-  defp stringify_keys(attrs), do: attrs
+  defp stringify_keys(attrs) when is_map(attrs),
+    do: Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
 
+  defp stringify_keys(attrs), do: attrs
 
   defp publication_status_filter(params, %{is_admin: true}) do
     case Map.fetch(params, "status") do
@@ -703,8 +724,7 @@ defmodule GodsWheel.Sermons do
         {:ok, status}
 
       {:ok, _status} ->
-        {:error,
-         {:invalid_filter, "status", "must be one of published, draft, or scheduled"}}
+        {:error, {:invalid_filter, "status", "must be one of published, draft, or scheduled"}}
     end
   end
 

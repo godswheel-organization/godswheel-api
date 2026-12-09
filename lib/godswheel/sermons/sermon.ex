@@ -31,7 +31,6 @@ defmodule GodsWheel.Sermons.Sermon do
     timestamps(type: :utc_datetime_usec)
   end
 
-
   @doc """
   Restricts a sermon query to sermons whose publication time has arrived.
 

@@ -15,10 +15,14 @@ defmodule GodsWheel.Repo.Migrations.EnforceNormalizedCategoryNameUniqueness do
       raise "Cannot enforce category name uniqueness: existing categories contain names that differ only by case or surrounding whitespace. Resolve duplicates before migrating."
     end
 
-    create unique_index(:categories, ["lower(btrim(name))"], name: :categories_normalized_name_index)
+    create unique_index(:categories, ["lower(btrim(name))"],
+             name: :categories_normalized_name_index
+           )
   end
 
   def down do
-    drop_if_exists unique_index(:categories, ["lower(btrim(name))"], name: :categories_normalized_name_index)
+    drop_if_exists unique_index(:categories, ["lower(btrim(name))"],
+                     name: :categories_normalized_name_index
+                   )
   end
 end
