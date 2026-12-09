@@ -81,7 +81,7 @@ defmodule GodsWheelWeb.OpenApiController do
             catalogue_operation(
               "Sermons",
               "List sermons",
-              "Returns published sermons with optional title/description search, filters, sorting and pagination. Omit search_in[] to search both title and description; when supplied, every value must be title or description. search and language must be strings. category_id and speaker_id must be UUIDs. sort accepts newest or oldest. page must be a positive integer; limit must be between 1 and 100. The scripture filter accepts a book, chapter, verse, or verse range, such as Romans, Romans 8, Romans 8:28, or Romans 8:28-30. Chapter and verse numbers must be positive, and the ending verse cannot precede the starting verse.",
+              "Returns published sermons to anonymous callers and ordinary users. Administrators with a valid bearer token can retrieve all sermons. Supports optional title/description search, filters, sorting and pagination. The status query parameter is available only to administrators and accepts published, draft, or scheduled; omitting it returns all publication statuses for administrators. Supplying status as an anonymous or ordinary user returns a validation error. Omit search_in[] to search both title and description; when supplied, every value must be title or description. search and language must be strings. category_id and speaker_id must be UUIDs. sort accepts newest or oldest. page must be a positive integer; limit must be between 1 and 100. The scripture filter accepts a book, chapter, verse, or verse range, such as Romans, Romans 8, Romans 8:28, or Romans 8:28-30. Chapter and verse numbers must be positive, and the ending verse cannot precede the starting verse.",
               [
                 "search",
                 "search_in[]",
@@ -89,6 +89,7 @@ defmodule GodsWheelWeb.OpenApiController do
                 "speaker_id",
                 "scripture",
                 "language",
+                "status",
                 "sort",
                 "page",
                 "limit"
@@ -278,97 +279,77 @@ defmodule GodsWheelWeb.OpenApiController do
             }
           }
         },
+        "/api/v1/admin/sermons/uploads" => %{
+          post: %{
+            tags: ["Admin"], summary: "Initialize a standalone sermon upload",
+            description: "Initializes one sermon upload without creating an upload batch. Speaker and categories must be supplied as existing UUIDs; catalogue records are created separately. Each sermon requires a non-empty description and at least one valid scripture reference. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{required: true, content: %{"application/json" => %{example: %{metadata: %{language: "English", speaker: "11111111-1111-4111-8111-111111111111", categories: ["22222222-2222-4222-8222-222222222222"]}, sermon: %{title: "Walking by Faith", description: "A teaching on trusting God through uncertainty.", source: "Sunday Service", audio: %{filename: "walking-by-faith.mp3", content_type: "audio/mpeg", size: 150000000}, scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}], publication: "draft"}}}}},
+            responses: %{"201" => %{description: "Standalone upload initialized with an upload ID."}, "422" => response("Invalid metadata, speaker/category reference, sermon declaration, or publication schedule.", "ErrorResponse"), "503" => response("Bible validation unavailable.", "ErrorResponse")}
+          }
+        },
+        "/api/v1/admin/sermons/uploads/{upload_id}/audio" => %{
+          post: standalone_multipart_upload_operation("Upload standalone sermon audio", "Uploads the declared audio file for a standalone sermon. Maximum file size: 150 MB (157,286,400 bytes).", 157286400)
+        },
+        "/api/v1/admin/sermons/uploads/{upload_id}/thumbnail" => %{
+          post: standalone_multipart_upload_operation("Upload standalone sermon thumbnail", "Uploads the optional declared thumbnail. Maximum file size: 5 MB (5,242,880 bytes).", 5242880)
+        },
+        "/api/v1/admin/sermons/uploads/{upload_id}/finalize" => %{
+          post: %{
+            tags: ["Admin"], summary: "Finalize standalone sermon upload",
+            description: "Verifies the uploaded audio and optional thumbnail in object storage and enqueues one sermon creation job.",
+            security: [%{BearerAuth: []}],
+            parameters: [%{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
+            responses: %{"202" => %{description: "Standalone sermon queued for processing."}, "404" => response("Standalone upload not found.", "ErrorResponse"), "409" => response("One or more declared files have not been uploaded.", "ErrorResponse")}
+          }
+        },
         "/api/v1/admin/sermon-upload-batches" => %{
           post: %{
             tags: ["Admin"],
             summary: "Initialize sermon upload batch",
             description:
-              "Creates 1–5 pending sermon uploads and returns upload IDs. Each sermon can reference an existing speaker/category or define a new one inline. Send each actual audio file and optional thumbnail as multipart/form-data to the corresponding Godswheel upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file). The size values declared in this request must not exceed these limits. Language is currently English only.",
+              "Creates 1–5 pending sermon uploads. Language, an existing speaker UUID, and one or more existing category UUIDs are supplied once in batch metadata and shared by every sermon. Speaker and category creation are separate catalogue operations; inline creation is not supported. Each sermon requires its own title, non-empty description, at least one scripture reference, audio declaration, and publication status. Source is optional and supplied independently per sermon. For scheduled sermons, scheduled_date and scheduled_time are interpreted as UTC and must describe a future time. Send each actual audio file and optional thumbnail as multipart/form-data to its upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file).",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
               content: %{
                 "application/json" => %{
                   examples: %{
-                    existing_and_new_speakers_and_categories: %{
-                      summary:
-                        "Two sermons: one uses an existing speaker and category; the other creates a speaker and category inline.",
+                    shared_metadata_per_sermon_publication: %{
+                      summary: "One shared speaker and category set, with independent publication status per sermon.",
                       value: %{
+                        metadata: %{
+                          language: "English",
+                          speaker: "11111111-1111-4111-8111-111111111111",
+                          categories: [
+                            "22222222-2222-4222-8222-222222222222",
+                            "33333333-3333-4333-8333-333333333333"
+                          ]
+                        },
                         sermons: [
                           %{
-                            metadata: %{
-                              title: "Walking by Faith",
-                              description: "A teaching on trusting God.",
-                              source: "Sunday Service",
-                              speaker: %{
-                                type: "existing",
-                                id: "11111111-1111-4111-8111-111111111111"
-                              },
-                              language: "English",
-                              categories: [
-                                %{
-                                  type: "existing",
-                                  id: "22222222-2222-4222-8222-222222222222"
-                                },
-                                %{
-                                  type: "new",
-                                  name: "Christian Living",
-                                  description: "Practical teachings for everyday Christian life."
-                                }
-                              ],
-                              scriptures: [
-                                %{
-                                  book: "Hebrews",
-                                  chapter: 11,
-                                  start_verse: 1,
-                                  end_verse: 1
-                                }
-                              ],
-                              publication: "draft"
-                            },
-                            audio: %{
-                              filename: "walking-by-faith.mp3",
-                              content_type: "audio/mpeg",
-                              size: 150000000
-                            }
+                            title: "Walking by Faith",
+                            description: "A teaching on trusting God through uncertainty.",
+                            source: "Sunday Service",
+                            audio: %{filename: "walking-by-faith.mp3", content_type: "audio/mpeg", size: 150000000},
+                            scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}],
+                            publication: "draft"
                           },
                           %{
-                            metadata: %{
-                              title: "The Power of Prayer",
-                              description: "A teaching on a consistent life of prayer.",
-                              source: "Midweek Service",
-                              speaker: %{
-                                type: "new",
-                                name: "Pastor Daniel Okoro",
-                                description: "A pastor and Bible teacher."
-                              },
-                              language: "English",
-                              categories: [
-                                %{
-                                  type: "existing",
-                                  id: "33333333-3333-4333-8333-333333333333"
-                                },
-                                %{
-                                  type: "new",
-                                  name: "Prayer",
-                                  description: "Sermons focused on prayer and communion with God."
-                                }
-                              ],
-                              scriptures: [
-                                %{
-                                  book: "Philippians",
-                                  chapter: 4,
-                                  start_verse: 6,
-                                  end_verse: 7
-                                }
-                              ],
-                              publication: "draft"
-                            },
-                            audio: %{
-                              filename: "power-of-prayer.mp3",
-                              content_type: "audio/mpeg",
-                              size: 120000000
-                            }
+                            title: "Love",
+                            description: "A sermon about the biblical meaning of love.",
+                            audio: %{filename: "love.mp3", content_type: "audio/mpeg", size: 10000000},
+                            scriptures: [%{book: "John", chapter: 15, start_verse: 1, end_verse: 1}],
+                            publication: "scheduled",
+                            scheduled_date: "2026-12-25",
+                            scheduled_time: "04:00 PM"
+                          },
+                          %{
+                            title: "Grace Abounds",
+                            description: "An exploration of God's abundant grace.",
+                            audio: %{filename: "grace.mp3", content_type: "audio/mpeg", size: 10000000},
+                            scriptures: [%{book: "Romans", chapter: 5, start_verse: 1, end_verse: 2}],
+                            publication: "published"
                           }
                         ]
                       }
@@ -376,125 +357,62 @@ defmodule GodsWheelWeb.OpenApiController do
                   },
                   schema: %{
                     type: "object",
-                    required: ["sermons"],
+                    required: ["metadata", "sermons"],
                     properties: %{
+                      metadata: %{
+                        type: "object",
+                        required: ["language", "speaker", "categories"],
+                        properties: %{
+                          language: %{type: "string", minLength: 1},
+                          speaker: %{type: "string", format: "uuid", description: "ID of an existing speaker. Create speakers separately."},
+                          categories: %{
+                            type: "array",
+                            minItems: 1,
+                            uniqueItems: true,
+                            items: %{type: "string", format: "uuid", description: "ID of an existing category. Create categories separately."}
+                          }
+                        }
+                      },
                       sermons: %{
                         type: "array",
                         minItems: 1,
                         maxItems: 5,
                         items: %{
                           type: "object",
-                          required: ["metadata", "audio"],
+                          required: ["title", "description", "audio", "scriptures", "publication"],
                           properties: %{
-                            metadata: %{
-                              type: "object",
-                              required: ["title", "language", "publication"],
-                              description:
-                                "Provide either speaker or the legacy speaker_id field. Provide either categories or the legacy category_ids field. A new speaker/category is created during batch initialization and remains in the catalogue even if its audio upload later fails.",
-                              properties: %{
-                                title: %{type: "string", maxLength: 200},
-                                description: %{type: "string", maxLength: 1000},
-                                source: %{type: "string"},
-                                speaker: %{
-                                  oneOf: [
-                                    %{
-                                      type: "object",
-                                      required: ["type", "id"],
-                                      properties: %{
-                                        type: %{type: "string", enum: ["existing"]},
-                                        id: %{type: "string", format: "uuid"}
-                                      }
-                                    },
-                                    %{
-                                      type: "object",
-                                      required: ["type", "name"],
-                                      properties: %{
-                                        type: %{type: "string", enum: ["new"]},
-                                        name: %{type: "string", maxLength: 160},
-                                        description: %{type: "string"}
-                                      }
-                                    }
-                                  ]
-                                },
-                                speaker_id: %{type: "string", format: "uuid", deprecated: true},
-                                language: %{type: "string", enum: ["English"]},
-                                categories: %{
-                                  type: "array",
-                                  minItems: 1,
-                                  items: %{
-                                    oneOf: [
-                                      %{
-                                        type: "object",
-                                        required: ["type", "id"],
-                                        properties: %{
-                                          type: %{type: "string", enum: ["existing"]},
-                                          id: %{type: "string", format: "uuid"}
-                                        }
-                                      },
-                                      %{
-                                        type: "object",
-                                        required: ["type", "name"],
-                                        properties: %{
-                                          type: %{type: "string", enum: ["new"]},
-                                          name: %{type: "string", maxLength: 120},
-                                          description: %{type: "string"}
-                                        }
-                                      }
-                                    ]
-                                  }
-                                },
-                                category_ids: %{
-                                  type: "array",
-                                  minItems: 1,
-                                  deprecated: true,
-                                  items: %{type: "string", format: "uuid"}
-                                },
-                                scriptures: %{
-                                  type: "array",
-                                  items: %{
-                                    type: "object",
-                                    required: [
-                                      "book",
-                                      "chapter",
-                                      "start_verse",
-                                      "end_verse"
-                                    ],
-                                    properties: %{
-                                      book: %{type: "string"},
-                                      chapter: %{type: "integer", minimum: 1},
-                                      start_verse: %{type: "integer", minimum: 1},
-                                      end_verse: %{type: "integer", minimum: 1}
-                                    }
-                                  }
-                                },
-                                publication: %{
-                                  type: "string",
-                                  enum: ["draft", "published", "scheduled"]
-                                },
-                                published_at: %{type: "string", format: "date-time"}
+                            title: %{type: "string", maxLength: 200},
+                            description: %{type: "string", minLength: 1, maxLength: 1000, description: "Required sermon-specific description."},
+                            source: %{type: "string", description: "Optional source or origin of this sermon."},
+                            scriptures: %{
+                              type: "array",
+                              minItems: 1,
+                              description: "At least one scripture reference is required for every sermon.",
+                              items: %{
+                                type: "object",
+                                required: ["book", "chapter", "start_verse", "end_verse"],
+                                properties: %{
+                                  book: %{type: "string"}, chapter: %{type: "integer", minimum: 1},
+                                  start_verse: %{type: "integer", minimum: 1}, end_verse: %{type: "integer", minimum: 1}
+                                }
                               }
                             },
+                            publication: %{type: "string", enum: ["draft", "scheduled", "published"]},
+                            scheduled_date: %{type: "string", format: "date", description: "Required for scheduled publication; interpreted as UTC."},
+                            scheduled_time: %{type: "string", pattern: "^(0[1-9]|1[0-2]):[0-5][0-9] (AM|PM)$", description: "Required for scheduled publication; 12-hour time in UTC, e.g. 04:00 PM."},
                             audio: %{
-                              type: "object",
-                              required: ["filename", "content_type", "size"],
+                              type: "object", required: ["filename", "content_type", "size"],
                               properties: %{
                                 filename: %{type: "string"},
-                                content_type: %{
-                                  type: "string",
-                                  enum: ["audio/mpeg", "audio/mp4", "audio/wav"]
-                                },
+                                content_type: %{type: "string", enum: ["audio/mpeg", "audio/mp4", "audio/wav"]},
                                 size: %{type: "integer", minimum: 1, maximum: 157286400, description: "Audio file size in bytes; maximum 150 MB (157,286,400 bytes)."}
                               }
                             },
                             thumbnail: %{
-                              type: "object",
-                              required: ["filename", "content_type", "size"],
+                              type: "object", required: ["filename", "content_type", "size"],
                               properties: %{
                                 filename: %{type: "string"},
-                                content_type: %{
-                                  type: "string",
-                                  enum: ["image/jpeg", "image/png", "image/webp"]
-                                },
+                                content_type: %{type: "string", enum: ["image/jpeg", "image/png", "image/webp"]},
                                 size: %{type: "integer", minimum: 1, maximum: 5242880, description: "Thumbnail file size in bytes; maximum 5 MB (5,242,880 bytes)."}
                               }
                             }
@@ -508,7 +426,7 @@ defmodule GodsWheelWeb.OpenApiController do
             },
             responses: %{
               "201" => %{description: "Batch initialized with upload IDs."},
-              "422" => response("Invalid batch or metadata.", "ErrorResponse"),
+              "422" => response("Invalid batch metadata, speaker/category reference, sermon declaration, or publication schedule.", "ErrorResponse"),
               "503" => response("Storage or Bible validation unavailable.", "ErrorResponse")
             }
           }
@@ -1211,11 +1129,17 @@ defmodule GodsWheelWeb.OpenApiController do
                 scriptures: %{type: "array", items: ref_schema("Scripture")},
                 durationSeconds: %{type: ["integer", "null"]},
                 language: string_schema("Language"),
-                publishedAt: %{type: "string", format: "date-time"},
+                status: %{
+                  type: "string",
+                  enum: ["published", "draft", "scheduled"],
+                  description:
+                    "Publication status. Non-admin responses always return published; administrators receive the status derived from publishedAt."
+                },
+                publishedAt: %{type: ["string", "null"], format: "date-time"},
                 speaker: ref_schema("Speaker"),
                 categories: %{type: "array", items: ref_schema("Category")}
               },
-              ["id", "title", "slug", "audioUrl", "speaker", "categories", "scriptures"]
+              ["id", "title", "slug", "audioUrl", "status", "speaker", "categories", "scriptures"]
             ),
           Scripture:
             object_schema(
@@ -1266,11 +1190,17 @@ defmodule GodsWheelWeb.OpenApiController do
                 slug: string_schema("Sermon slug"),
                 thumbnailUrl: string_schema("Thumbnail URL"),
                 durationSeconds: %{type: ["integer", "null"]},
-                publishedAt: %{type: "string", format: "date-time"},
+                status: %{
+                  type: "string",
+                  enum: ["published", "draft", "scheduled"],
+                  description:
+                    "Publication status. Non-admin responses always return published; administrators receive the status derived from publishedAt."
+                },
+                publishedAt: %{type: ["string", "null"], format: "date-time"},
                 speaker: ref_schema("Speaker"),
                 categories: %{type: "array", items: ref_schema("Category")}
               },
-              ["id", "title", "slug", "speaker", "categories"]
+              ["id", "title", "slug", "status", "speaker", "categories"]
             ),
           SermonListResponse:
             object_schema(
@@ -1585,6 +1515,13 @@ defmodule GodsWheelWeb.OpenApiController do
                     default: "newest"
                   }
 
+                name == "status" ->
+                  %{
+                    type: "string",
+                    enum: ["published", "draft", "scheduled"],
+                    description: "Administrator-only publication status filter."
+                  }
+
                 name in ["category_id", "speaker_id"] ->
                   %{type: "string", format: "uuid"}
 
@@ -1624,6 +1561,9 @@ defmodule GodsWheelWeb.OpenApiController do
   defp parameter_description("language"),
     do: "Filters by language using a case-insensitive partial match. Must be a string."
 
+  defp parameter_description("status"),
+    do: "Administrator-only filter. Accepts published, draft, or scheduled. Omit to return all statuses for administrators."
+
   defp parameter_description("sort") do
     "Controls sermon ordering. newest: most recently published first (default). oldest: earliest published first."
   end
@@ -1652,6 +1592,16 @@ defmodule GodsWheelWeb.OpenApiController do
         }
       },
       responses: responses
+    }
+  end
+
+  defp standalone_multipart_upload_operation(summary, description, max_size) do
+    %{
+      tags: ["Admin"], summary: summary, description: description,
+      security: [%{BearerAuth: []}],
+      parameters: [%{name: "upload_id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}],
+      requestBody: %{required: true, content: %{"multipart/form-data" => %{schema: %{type: "object", required: ["file"], properties: %{file: %{type: "string", format: "binary", description: "Maximum file size: #{div(max_size, 1_048_576)} MB (#{max_size} bytes)."}}}}}},
+      responses: %{"200" => %{description: "File uploaded successfully."}, "404" => response("Standalone upload not found.", "ErrorResponse"), "422" => response("Invalid file upload.", "ErrorResponse")}
     }
   end
 

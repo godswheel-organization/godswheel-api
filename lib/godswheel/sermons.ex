@@ -27,21 +27,25 @@ defmodule GodsWheel.Sermons do
     :speaker_id
   ]
   def list_sermons(params \\ %{}, user \\ nil) do
-    list_sermons_query(sermons_query(user), params)
+    with {:ok, status} <- publication_status_filter(params, user) do
+      list_sermons_query(sermons_query(user), params, status)
+    end
   end
 
   def list_bookmarked_sermons(user_id, params \\ %{}) do
-    bookmark_query =
-      from bookmark in SermonBookmark,
-        where:
-          bookmark.user_id == ^user_id and
-            bookmark.sermon_id == parent_as(:sermon).id
+    with {:ok, nil} <- publication_status_filter(params, nil) do
+      bookmark_query =
+        from bookmark in SermonBookmark,
+          where:
+            bookmark.user_id == ^user_id and
+              bookmark.sermon_id == parent_as(:sermon).id
 
-    query =
-      published_sermons_query()
-      |> where([sermon: _sermon], exists(subquery(bookmark_query)))
+      query =
+        published_sermons_query()
+        |> where([sermon: _sermon], exists(subquery(bookmark_query)))
 
-    list_sermons_query(query, params)
+      list_sermons_query(query, params)
+    end
   end
 
   def get_sermon_progress(user_id, sermon_id) do
@@ -169,10 +173,11 @@ defmodule GodsWheel.Sermons do
     |> preload([sermon], speaker: ^speaker_query, categories: ^category_query)
   end
 
-  defp list_sermons_query(query, params) do
+  defp list_sermons_query(query, params, status \\ nil) do
     with {:ok, pagination} <- pagination(params),
          {:ok, filters} <- sermon_filters(params) do
       query = apply_sermon_filters(query, filters)
+      query = maybe_filter_publication_status(query, status)
       query = order_sermons(query, filters.sort)
       total_entries = count_entries(query)
 
@@ -673,6 +678,44 @@ defmodule GodsWheel.Sermons do
   defp stringify_keys(attrs) when is_map(attrs), do: Map.new(attrs, fn {key, value} -> {to_string(key), value} end)
   defp stringify_keys(attrs), do: attrs
 
+
+  defp publication_status_filter(params, %{is_admin: true}) do
+    case Map.fetch(params, "status") do
+      :error ->
+        {:ok, nil}
+
+      {:ok, status} when status in ["published", "draft", "scheduled"] ->
+        {:ok, status}
+
+      {:ok, _status} ->
+        {:error,
+         {:invalid_filter, "status", "must be one of published, draft, or scheduled"}}
+    end
+  end
+
+  defp publication_status_filter(params, _user) do
+    if Map.has_key?(params, "status") do
+      {:error, {:invalid_filter, "status", "can only be used by administrators"}}
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp maybe_filter_publication_status(query, nil), do: query
+
+  defp maybe_filter_publication_status(query, "draft") do
+    where(query, [sermon], is_nil(sermon.published_at))
+  end
+
+  defp maybe_filter_publication_status(query, "scheduled") do
+    now = DateTime.utc_now()
+    where(query, [sermon], sermon.published_at > ^now)
+  end
+
+  defp maybe_filter_publication_status(query, "published") do
+    now = DateTime.utc_now()
+    where(query, [sermon], not is_nil(sermon.published_at) and sermon.published_at <= ^now)
+  end
 
   defp sermon_filters(params) do
     with {:ok, search} <- optional_string(params, "search"),

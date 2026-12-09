@@ -1,12 +1,16 @@
 defmodule GodsWheelWeb.Sermon.SermonJSON do
-  def index(%{entries: entries, meta: meta}) do
+  def index(%{entries: entries, meta: meta}, user \\ nil) do
+    now = DateTime.utc_now()
+
     GodsWheelWeb.Response.success(
-      Enum.map(entries, &sermon_summary/1),
+      Enum.map(entries, &sermon_summary(&1, user, now)),
       meta
     )
   end
 
-  def show(sermon), do: GodsWheelWeb.Response.success(sermon(sermon))
+  def show(sermon, user \\ nil) do
+    GodsWheelWeb.Response.success(sermon(sermon, user, DateTime.utc_now()))
+  end
 
   def categories(%{entries: entries, meta: meta}) do
     GodsWheelWeb.Response.success(
@@ -25,9 +29,10 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
   def category_resource(category), do: GodsWheelWeb.Response.success(category(category))
   def speaker_resource(speaker), do: GodsWheelWeb.Response.success(speaker(speaker))
 
-  defp sermon_summary(sermon) do
+  defp sermon_summary(sermon, user, now) do
     %{
       id: sermon.id,
+      status: publication_status(sermon, user, now),
       title: sermon.title,
       slug: sermon.slug,
       thumbnail_url: sermon.thumbnail_url,
@@ -38,9 +43,10 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
     }
   end
 
-  defp sermon(sermon) do
+  defp sermon(sermon, user, now) do
     %{
       id: sermon.id,
+      status: publication_status(sermon, user, now),
       title: sermon.title,
       slug: sermon.slug,
       description: sermon.description,
@@ -55,6 +61,23 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
       categories: Enum.map(sermon.categories, &category/1)
     }
   end
+
+  defp publication_status(_sermon, user, _now) when not is_map(user), do: "published"
+
+  defp publication_status(_sermon, %{is_admin: false}, _now), do: "published"
+
+  defp publication_status(sermon, %{is_admin: true}, _now)
+       when is_nil(sermon.published_at),
+       do: "draft"
+
+  defp publication_status(sermon, %{is_admin: true}, now) do
+    case DateTime.compare(sermon.published_at, now) do
+      :gt -> "scheduled"
+      _ -> "published"
+    end
+  end
+
+  defp publication_status(_sermon, _user, _now), do: "published"
 
   defp scripture(scripture) do
     %{

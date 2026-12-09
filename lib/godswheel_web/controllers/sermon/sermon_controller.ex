@@ -9,7 +9,7 @@ defmodule GodsWheelWeb.Sermon.SermonController do
   def index(conn, params) do
     case Sermons.list_sermons(params, conn.assigns[:current_user]) do
       {:ok, result} ->
-        json(conn, SermonJSON.index(result))
+        json(conn, SermonJSON.index(result, conn.assigns[:current_user]))
 
       {:error, reason} ->
         render_error(conn, reason)
@@ -19,7 +19,7 @@ defmodule GodsWheelWeb.Sermon.SermonController do
   def show(conn, %{"id" => id}) do
     case Sermons.get_sermon(id, conn.assigns[:current_user]) do
       {:ok, sermon} ->
-        json(conn, SermonJSON.show(sermon))
+        json(conn, SermonJSON.show(sermon, conn.assigns[:current_user]))
 
       {:error, :not_found} ->
         Response.send_error(conn, :not_found, "sermon_not_found", "Sermon not found.")
@@ -31,7 +31,7 @@ defmodule GodsWheelWeb.Sermon.SermonController do
 
     case Sermons.update_sermon(id, attrs) do
       {:ok, sermon} ->
-        json(conn, SermonJSON.show(sermon))
+        json(conn, SermonJSON.show(sermon, conn.assigns[:current_user]))
 
       {:error, :not_found} ->
         Response.send_error(conn, :not_found, "sermon_not_found", "Sermon not found.")

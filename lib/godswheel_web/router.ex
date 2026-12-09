@@ -98,6 +98,10 @@ defmodule GodsWheelWeb.Router do
     put "/auth/change-password", AdminAuthController, :change_password
     patch "/sermons/:id", Sermon.SermonController, :update
     delete "/sermons/bulk", Sermon.SermonController, :bulk_delete
+    post "/sermons/uploads", Admin.SermonUploadController, :create_single
+    post "/sermons/uploads/:upload_id/audio", Admin.SermonUploadController, :upload_single_audio
+    post "/sermons/uploads/:upload_id/thumbnail", Admin.SermonUploadController, :upload_single_thumbnail
+    post "/sermons/uploads/:upload_id/finalize", Admin.SermonUploadController, :finalize_single
     post "/sermon-upload-batches", Admin.SermonUploadController, :create
     post "/sermon-upload-batches/:batch_id/sermons/:upload_id/audio", Admin.SermonUploadController, :upload_audio
     post "/sermon-upload-batches/:batch_id/sermons/:upload_id/thumbnail", Admin.SermonUploadController, :upload_thumbnail

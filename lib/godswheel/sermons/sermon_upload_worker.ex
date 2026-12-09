@@ -23,7 +23,7 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
 
     with :ok <- ReferenceValidator.validate(scriptures),
          {:ok, sermon} <- insert_sermon(upload, metadata, scriptures) do
-      update_batch(upload.batch_id)
+      if upload.batch_id, do: update_batch(upload.batch_id)
       _ = sermon
       :ok
     else
@@ -65,7 +65,7 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
           changeset = Sermon.changeset(%Sermon{}, %{
             title: title, slug: slug, description: metadata["description"],
             source: metadata["source"], audio_url: upload.audio_key,
-            thumbnail_url: upload.thumbnail_key, language: "English",
+            thumbnail_url: upload.thumbnail_key, language: metadata["language"],
             speaker_id: metadata["speaker_id"], published_at: published_at,
             sermon_upload_id: upload.id
           })
@@ -84,12 +84,20 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
   end
 
   defp publication_datetime(%{"publication" => "published"}), do: DateTime.utc_now()
-  defp publication_datetime(%{"publication" => "scheduled", "published_at" => value}) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, datetime, _offset} -> datetime
+
+  defp publication_datetime(%{"publication" => "scheduled", "scheduled_date" => date, "scheduled_time" => time}) do
+    with {:ok, parsed_date} <- Date.from_iso8601(date),
+         [_, hour, minute, period] <- Regex.run(~r/^(0[1-9]|1[0-2]):([0-5][0-9])\s(AM|PM)$/i, String.trim(time)),
+         hour <- String.to_integer(hour) |> rem(12),
+         hour <- if(String.upcase(period) == "PM", do: hour + 12, else: hour),
+         {:ok, parsed_time} <- Time.new(hour, String.to_integer(minute), 0),
+         {:ok, datetime} <- DateTime.new(parsed_date, parsed_time, "Etc/UTC") do
+      datetime
+    else
       _ -> nil
     end
   end
+
   defp publication_datetime(_), do: nil
 
   defp slugify(title) do
@@ -102,7 +110,7 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
 
   defp mark_failed(upload, reason) do
     Repo.update(Ecto.Changeset.change(upload, status: "failed", error: %{message: inspect(reason)}))
-    update_batch(upload.batch_id)
+    if upload.batch_id, do: update_batch(upload.batch_id)
   end
 
   defp update_batch(batch_id) do
