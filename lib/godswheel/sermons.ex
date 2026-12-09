@@ -191,6 +191,21 @@ defmodule GodsWheel.Sermons do
     end
   end
 
+  def count_sermons_in_category(category_id, user \\ nil) do
+    with {:ok, category_id} <- cast_uuid(category_id),
+         %Category{} <- Repo.get(Category, category_id) do
+      query =
+        from sermon in sermon_visibility_query(user),
+          join: category in assoc(sermon, :categories),
+          where: category.id == ^category_id
+
+      {:ok, Repo.aggregate(query, :count, :id)}
+    else
+      :error -> {:error, :invalid_category_id}
+      nil -> {:error, :category_not_found}
+    end
+  end
+
   defp sermon_visibility_query(%{is_admin: true}), do: Sermon
   defp sermon_visibility_query(_user), do: Sermon.published()
 

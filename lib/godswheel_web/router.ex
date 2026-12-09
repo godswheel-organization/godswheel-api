@@ -36,6 +36,7 @@ defmodule GodsWheelWeb.Router do
     get "/legal/terms", LegalController, :terms
     get "/legal/privacy", LegalController, :privacy
     get "/categories", Sermon.CategoryController, :index
+    get "/categories/:category_id/sermon-count", Sermon.CategoryController, :sermon_count
     get "/speakers", Sermon.SpeakerController, :index
     post "/auth/signup", AuthController, :signup
     post "/auth/login", AuthController, :login

@@ -454,6 +454,40 @@ defmodule GodsWheelWeb.OpenApiController do
             }
           }
         },
+        "/api/v1/categories/{category_id}/sermon-count" => %{
+          get: %{
+            tags: ["Categories"],
+            summary: "Count sermons in a category",
+            description: "Returns the number of sermons associated with the category. Anonymous callers and ordinary authenticated users count published sermons only. Administrators with a valid bearer token count all sermons, including drafts and scheduled sermons.",
+            parameters: [
+              %{name: "category_id", in: "path", required: true, schema: %{type: :string, format: :uuid}}
+            ],
+            responses: %{
+              "200" => %{
+                description: "Sermon count.",
+                content: %{
+                  "application/json" => %{
+                    schema: %{
+                      type: :object,
+                      properties: %{
+                        success: %{type: :boolean},
+                        data: %{
+                          type: :object,
+                          properties: %{
+                            category_id: %{type: :string, format: :uuid},
+                            sermon_count: %{type: :integer, example: 12}
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "404" => response("Category not found.", "ErrorResponse"),
+              "422" => response("Invalid category UUID.", "ErrorResponse")
+            }
+          }
+        },
         "/api/v1/categories" => %{
           get:
             catalogue_operation(
