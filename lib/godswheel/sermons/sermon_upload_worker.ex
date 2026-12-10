@@ -55,24 +55,7 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
             do: Repo.rollback(:invalid_categories)
 
           scripture_records =
-            Enum.map(scriptures, fn attrs ->
-              attrs = %{
-                book: attrs["book"],
-                chapter: attrs["chapter"],
-                start_verse: attrs["start_verse"],
-                end_verse: attrs["end_verse"]
-              }
-
-              case Repo.insert(%Scripture{} |> Scripture.changeset(attrs),
-                     on_conflict: :nothing,
-                     conflict_target: [:book, :chapter, :start_verse, :end_verse],
-                     returning: true
-                   ) do
-                {:ok, scripture} when not is_nil(scripture.id) -> scripture
-                {:ok, _} -> Repo.get_by!(Scripture, attrs)
-                {:error, changeset} -> Repo.rollback(changeset)
-              end
-            end)
+            Enum.map(scriptures, &get_or_insert_scripture!/1)
 
           title = String.trim(metadata["title"])
           slug = slugify(title) <> "-" <> String.slice(upload.id, 0, 8)
@@ -108,6 +91,49 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
       {:ok, sermon} -> {:ok, sermon}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp get_or_insert_scripture!(attrs) do
+    scripture_attrs = %{
+      book: String.trim(attrs["book"]),
+      chapter: attrs["chapter"],
+      start_verse: attrs["start_verse"],
+      end_verse: attrs["end_verse"]
+    }
+
+    changeset = Scripture.changeset(%Scripture{}, scripture_attrs)
+
+    case Repo.insert(changeset, on_conflict: :nothing) do
+      {:ok, _scripture} ->
+        find_scripture!(scripture_attrs)
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
+    end
+  end
+
+  defp find_scripture!(attrs) do
+    normalized_book = normalize_book(attrs.book)
+
+    Repo.one!(
+      from scripture in Scripture,
+        where:
+          fragment(
+            "lower(regexp_replace(?, '[[:space:]]+', '', 'g')) = ?",
+            scripture.book,
+            ^normalized_book
+          ) and
+            scripture.chapter == ^attrs.chapter and
+            scripture.start_verse == ^attrs.start_verse and
+            scripture.end_verse == ^attrs.end_verse,
+        limit: 1
+    )
+  end
+
+  defp normalize_book(book) do
+    book
+    |> String.downcase()
+    |> String.replace(~r/\s+/u, "")
   end
 
   defp publication_datetime(%{"publication" => "published"}), do: DateTime.utc_now()
