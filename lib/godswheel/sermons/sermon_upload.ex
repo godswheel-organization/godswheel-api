@@ -10,6 +10,7 @@ defmodule GodsWheel.Sermons.SermonUpload do
     field :metadata, :map
     field :audio_key, :string
     field :audio_content_type, :string
+    field :audio_duration, :integer
     field :audio_size, :integer
     field :thumbnail_key, :string
     field :thumbnail_content_type, :string
@@ -29,14 +30,23 @@ defmodule GodsWheel.Sermons.SermonUpload do
       :audio_key,
       :audio_content_type,
       :audio_size,
+      :audio_duration,
       :thumbnail_key,
       :thumbnail_content_type,
       :thumbnail_size,
       :sermon_id,
       :error
     ])
-    |> validate_required([:status, :metadata, :audio_key, :audio_content_type, :audio_size])
+    |> validate_required([
+      :status,
+      :metadata,
+      :audio_key,
+      :audio_content_type,
+      :audio_size,
+      :audio_duration
+    ])
     |> validate_number(:audio_size, greater_than: 0)
+    |> validate_number(:audio_duration, greater_than: 0)
     |> validate_number(:thumbnail_size, greater_than: 0)
     |> foreign_key_constraint(:batch_id)
     |> foreign_key_constraint(:sermon_id)

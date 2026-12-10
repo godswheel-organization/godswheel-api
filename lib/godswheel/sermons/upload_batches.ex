@@ -45,7 +45,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
       not is_map(sermon) or not valid_sermon?(sermon) ->
         {:error,
          {:invalid_sermon_upload,
-          "The sermon requires a title, description, audio declaration, at least one scripture reference, and valid publication details."}}
+          "The sermon requires a title, description, an audio declaration with filename, content type, size and positive duration in seconds, at least one scripture reference, and valid publication details."}}
 
       true ->
         with :ok <- validate_references(Map.get(sermon, "scriptures", [])),
@@ -150,6 +150,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
           audio_key: audio_key,
           audio_content_type: audio["content_type"],
           audio_size: audio["size"],
+          audio_duration: audio["duration"],
           thumbnail_key: thumbnail_key,
           thumbnail_content_type: thumbnail && thumbnail["content_type"],
           thumbnail_size: thumbnail && thumbnail["size"]
@@ -224,7 +225,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
           {:halt,
            {:error,
             {:invalid_sermon_upload,
-             "Each sermon requires a title, audio declaration, scriptures list, and valid publication details."}}}
+             "Each sermon requires a title, description, an audio declaration with filename, content type, size and positive duration in seconds, at least one scripture reference, and valid publication details."}}}
     end)
   end
 
@@ -278,10 +279,16 @@ defmodule GodsWheel.Sermons.UploadBatches do
     end
   end
 
-  defp valid_audio?(%{"filename" => filename, "content_type" => type, "size" => size})
+  defp valid_audio?(%{
+         "filename" => filename,
+         "content_type" => type,
+         "size" => size,
+         "duration" => duration
+       })
        when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and
-              size <= @max_audio_size do
-    Map.get(@audio_types, String.downcase(Path.extname(filename))) == type and
+              size <= @max_audio_size and is_integer(duration) and duration > 0 do
+    String.trim(filename) != "" and
+      Map.get(@audio_types, String.downcase(Path.extname(filename))) == type and
       type in Map.values(@audio_types)
   end
 
@@ -374,6 +381,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
                metadata: metadata,
                audio_key: audio_key,
                audio_content_type: audio["content_type"],
+               audio_duration: audio["duration"],
                audio_size: audio["size"],
                thumbnail_key: thumbnail_key,
                thumbnail_content_type: thumbnail && thumbnail["content_type"],

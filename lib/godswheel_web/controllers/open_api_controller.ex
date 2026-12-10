@@ -458,7 +458,8 @@ defmodule GodsWheelWeb.OpenApiController do
                       audio: %{
                         filename: "walking-by-faith.mp3",
                         content_type: "audio/mpeg",
-                        size: 150_000_000
+                        size: 150_000_000,
+                        duration: 1800
                       },
                       scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}],
                       publication: "draft"
@@ -549,7 +550,8 @@ defmodule GodsWheelWeb.OpenApiController do
                             audio: %{
                               filename: "walking-by-faith.mp3",
                               content_type: "audio/mpeg",
-                              size: 150_000_000
+                              size: 150_000_000,
+                              duration: 1800
                             },
                             scriptures: [
                               %{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}
@@ -562,7 +564,8 @@ defmodule GodsWheelWeb.OpenApiController do
                             audio: %{
                               filename: "love.mp3",
                               content_type: "audio/mpeg",
-                              size: 10_000_000
+                              size: 10_000_000,
+                              duration: 2400
                             },
                             scriptures: [
                               %{book: "John", chapter: 15, start_verse: 1, end_verse: 1}
@@ -577,7 +580,8 @@ defmodule GodsWheelWeb.OpenApiController do
                             audio: %{
                               filename: "grace.mp3",
                               content_type: "audio/mpeg",
-                              size: 10_000_000
+                              size: 10_000_000,
+                              duration: 2100
                             },
                             scriptures: [
                               %{book: "Romans", chapter: 5, start_verse: 1, end_verse: 2}
@@ -668,7 +672,7 @@ defmodule GodsWheelWeb.OpenApiController do
                             },
                             audio: %{
                               type: "object",
-                              required: ["filename", "content_type", "size"],
+                              required: ["filename", "content_type", "size", "duration"],
                               properties: %{
                                 filename: %{type: "string"},
                                 content_type: %{
@@ -681,6 +685,11 @@ defmodule GodsWheelWeb.OpenApiController do
                                   maximum: 157_286_400,
                                   description:
                                     "Audio file size in bytes; maximum 150 MB (157,286,400 bytes)."
+                                },
+                                duration: %{
+                                  type: "integer",
+                                  minimum: 1,
+                                  description: "Audio duration in seconds."
                                 }
                               }
                             },

@@ -84,6 +84,7 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
               slug: slug,
               description: metadata["description"],
               source: metadata["source"],
+              duration_seconds: upload.audio_duration,
               audio_url: upload.audio_key,
               thumbnail_url: upload.thumbnail_key,
               language: metadata["language"],
