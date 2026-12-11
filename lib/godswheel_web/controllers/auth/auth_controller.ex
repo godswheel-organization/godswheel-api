@@ -152,6 +152,14 @@ defmodule GodsWheelWeb.AuthController do
           "Verify your email address before logging in."
         )
 
+      {:error, :account_deactivated} ->
+        Response.send_error(
+          conn,
+          :forbidden,
+          "account_deactivated",
+          "This account has been deactivated. Contact support for assistance."
+        )
+
       {:error, :invalid_credentials} ->
         Response.send_error(
           conn,
@@ -166,6 +174,14 @@ defmodule GodsWheelWeb.AuthController do
     case Accounts.verify_email(token) do
       {:ok, user} ->
         issue_session(conn, user)
+
+      {:error, :account_deactivated} ->
+        Response.send_error(
+          conn,
+          :forbidden,
+          "account_deactivated",
+          "This account has been deactivated. Contact support for assistance."
+        )
 
       {:error, _reason} ->
         Response.send_error(

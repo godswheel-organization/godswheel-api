@@ -11,6 +11,8 @@ defmodule GodsWheel.Accounts.User do
     field :password, :string, virtual: true, redact: true
     field :password_hash, :string, redact: true
     field :email_verified_at, :utc_datetime_usec
+    field :deactivated_at, :utc_datetime_usec
+    field :last_active_at, :utc_datetime_usec
     field :is_admin, :boolean, default: false
     field :accepted_terms, :boolean, virtual: true
 

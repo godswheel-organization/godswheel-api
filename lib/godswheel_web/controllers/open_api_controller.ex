@@ -1103,6 +1103,113 @@ defmodule GodsWheelWeb.OpenApiController do
             )
             |> Map.put(:security, [%{BearerAuth: []}])
         },
+        "/api/v1/admin/users" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "List listener accounts",
+            description:
+              "Lists non-administrator listener accounts. Supports case-insensitive name/email search, status filtering, and pagination. Counts reflect the current search and are returned for all, verified, unverified, and deactivated listeners.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "search", in: "query", schema: %{type: "string"}},
+              %{
+                name: "status",
+                in: "query",
+                schema: %{
+                  type: "string",
+                  enum: ["all", "verified", "unverified", "deactivated"],
+                  default: "all"
+                }
+              },
+              %{name: "page", in: "query", schema: %{type: "integer", minimum: 1, default: 1}},
+              %{
+                name: "page_size",
+                in: "query",
+                schema: %{type: "integer", minimum: 1, maximum: 50, default: 10}
+              }
+            ],
+            responses: %{
+              "200" => response("Paginated listener accounts and status counts.", "AdminUserListResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "422" => response("Invalid search, status, or pagination parameters.", "ValidationError")
+            }
+          }
+        },
+        "/api/v1/admin/users/{id}" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "Get listener account details",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => response("Listener account details and activity summary.", "AdminUserResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "404" => response("Listener not found.", "ErrorResponse"),
+              "422" => response("Invalid listener UUID.", "ValidationError")
+            }
+          }
+        },
+        "/api/v1/admin/users/{id}/resend-verification" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Resend listener verification email",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => response("Verification email sent.", "AdminUserActionResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "404" => response("Listener not found.", "ErrorResponse"),
+              "409" => response("Email is already verified or account is deactivated.", "ErrorResponse"),
+              "422" => response("Invalid listener UUID.", "ValidationError"),
+              "429" => response("Verification resend cooldown is active.", "ErrorResponse"),
+              "503" => response("Email delivery is temporarily unavailable.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/users/{id}/logout-all" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Sign listener out on all devices",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => response("All active listener sessions have been revoked.", "AdminUserActionResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "404" => response("Listener not found.", "ErrorResponse"),
+              "422" => response("Invalid listener UUID.", "ValidationError")
+            }
+          }
+        },
+        "/api/v1/admin/users/{id}/deactivate" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Deactivate listener account",
+            description:
+              "Deactivates a listener and revokes all active sessions. Administrator accounts are protected from this operation.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => response("Listener account deactivated.", "AdminUserActionResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "404" => response("Listener not found.", "ErrorResponse"),
+              "409" => response("Administrator accounts cannot be deactivated here.", "ErrorResponse"),
+              "422" => response("Invalid listener UUID.", "ValidationError")
+            }
+          }
+        },
         "/api/v1/admin/dashboard/overview" => %{
           get: %{
             tags: ["Admin"],
@@ -1211,12 +1318,12 @@ defmodule GodsWheelWeb.OpenApiController do
             operation(
               "Authentication",
               "Log in",
-              "Authenticates with an email address. Unverified accounts cannot log in.",
+              "Authenticates with an email address. Unverified and deactivated accounts cannot log in.",
               "LoginRequest",
               %{
                 "200" => response("Authenticated.", "SessionResponse"),
                 "401" => response("Invalid credentials.", "ErrorResponse"),
-                "403" => response("Email address has not been verified.", "ErrorResponse"),
+                "403" => response("Email address has not been verified or the account has been deactivated.", "ErrorResponse"),
                 "422" => response("Missing or invalid request fields.", "ErrorResponse")
               }
             )
@@ -1226,7 +1333,7 @@ defmodule GodsWheelWeb.OpenApiController do
             operation(
               "Authentication",
               "Verify email address",
-              "Consumes a single-use verification token and returns an access token after successful verification.",
+              "Consumes a single-use verification token and returns an access token after successful verification. Deactivated accounts cannot be verified or authenticated.",
               "TokenRequest",
               %{
                 "200" => response("Email verified and authenticated.", "SessionResponse"),
@@ -1633,6 +1740,108 @@ defmodule GodsWheelWeb.OpenApiController do
                   )
               },
               ["success", "data"]
+            ),
+          AdminUserListResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data:
+                  object_schema(
+                    %{
+                      users: %{type: "array", items: ref_schema("AdminUser")},
+                      counts:
+                        object_schema(
+                          %{
+                            all: %{type: "integer"},
+                            verified: %{type: "integer"},
+                            unverified: %{type: "integer"},
+                            deactivated: %{type: "integer"}
+                          },
+                          ["all", "verified", "unverified", "deactivated"]
+                        ),
+                      pagination:
+                        object_schema(
+                          %{
+                            page: %{type: "integer"},
+                            pageSize: %{type: "integer"},
+                            total: %{type: "integer"},
+                            totalPages: %{type: "integer"}
+                          },
+                          ["page", "pageSize", "total", "totalPages"]
+                        )
+                    },
+                    ["users", "counts", "pagination"]
+                  )
+              },
+              ["success", "data"]
+            ),
+          AdminUserResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data: ref_schema("AdminUser")
+              },
+              ["success", "data"]
+            ),
+          AdminUserActionResponse:
+            object_schema(
+              %{
+                success: %{type: "boolean", enum: [true]},
+                data:
+                  object_schema(
+                    %{
+                      message: %{type: "string"},
+                      revokedSessions: %{type: "integer"},
+                      id: %{type: "string", format: "uuid"},
+                      status: %{type: "string", enum: ["deactivated"]},
+                      deactivatedAt: %{type: "string", format: "date-time"}
+                    },
+                    ["message"]
+                  )
+              },
+              ["success", "data"]
+            ),
+          AdminUser:
+            object_schema(
+              %{
+                id: %{type: "string", format: "uuid"},
+                fullName: string_schema("Listener's full name"),
+                email: string_schema("Listener email address", format: "email"),
+                emailVerified: %{type: "boolean"},
+                emailVerifiedAt: %{type: ["string", "null"], format: "date-time"},
+                status: %{type: "string", enum: ["verified", "unverified", "deactivated"]},
+                deactivatedAt: %{type: ["string", "null"], format: "date-time"},
+                joinedAt: %{type: "string", format: "date-time"},
+                lastSignedInAt: %{
+                  type: ["string", "null"],
+                  format: "date-time",
+                  description: "Creation time of the listener's most recently issued session."
+                },
+                lastActiveAt: %{
+                  type: ["string", "null"],
+                  format: "date-time",
+                  description: "Last authenticated activity, updated at most once every five minutes. For accounts created before activity tracking was introduced, this falls back to the latest session creation time until the next authenticated request."
+                },
+                signedInDevices: %{
+                  type: "integer",
+                  description: "Number of currently valid sessions. The API does not retain device names."
+                },
+                savedSermons: %{type: "integer"}
+              },
+              [
+                "id",
+                "fullName",
+                "email",
+                "emailVerified",
+                "emailVerifiedAt",
+                "status",
+                "deactivatedAt",
+                "joinedAt",
+                "lastSignedInAt",
+                "lastActiveAt",
+                "signedInDevices",
+                "savedSermons"
+              ]
             ),
           AdminSessionResponse:
             object_schema(

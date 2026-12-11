@@ -85,6 +85,11 @@ defmodule GodsWheelWeb.Router do
     pipe_through [:api, :authenticated_api, :admin_api]
 
     get "/auth/me", AdminAuthController, :me
+    get "/users", Admin.UserController, :index
+    get "/users/:id", Admin.UserController, :show
+    post "/users/:id/resend-verification", Admin.UserController, :resend_verification
+    post "/users/:id/logout-all", Admin.UserController, :logout_all
+    post "/users/:id/deactivate", Admin.UserController, :deactivate
     get "/sermon-reports", Admin.SermonReportController, :index
     get "/sermon-reports/:id", Admin.SermonReportController, :show
     patch "/sermon-reports/:id", Admin.SermonReportController, :update

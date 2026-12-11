@@ -25,7 +25,9 @@ defmodule GodsWheelWeb.Plugs.OptionalAuth do
   defp authenticate_if_valid(conn, token) do
     with {:ok, claims} <- JWT.verify(token),
          true <- Accounts.active_session?(claims["sid"], token),
-         %{} = user <- Accounts.get_user(claims["sub"]) do
+         %{deactivated_at: nil} = user <- Accounts.get_user(claims["sub"]) do
+      :ok = Accounts.touch_last_active(user.id)
+
       conn
       |> assign(:current_user, user)
       |> assign(:current_session_id, claims["sid"])
