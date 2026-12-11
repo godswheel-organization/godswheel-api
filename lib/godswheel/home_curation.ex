@@ -137,8 +137,16 @@ defmodule GodsWheel.HomeCuration do
         Repo.rollback(:stale)
       end
 
+      updated_configuration = update_fun.(configuration)
+
       configuration
-      |> update_fun.()
+      |> Configuration.changeset(%{
+        draft_config: updated_configuration.draft_config,
+        published_config: updated_configuration.published_config,
+        published_at: updated_configuration.published_at,
+        published_by_id: updated_configuration.published_by_id,
+        lock_version: updated_configuration.lock_version
+      })
       |> Repo.update()
       |> case do
         {:ok, updated} -> updated

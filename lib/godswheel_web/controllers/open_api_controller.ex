@@ -92,13 +92,76 @@ defmodule GodsWheelWeb.OpenApiController do
                     type: "object",
                     required: ["config", "lock_version"],
                     properties: %{
-                      lock_version: %{type: "integer", minimum: 1},
                       config: %{
                         type: "object",
                         required: ["lead_sermon", "listening_picks", "verses"],
-                        additionalProperties: true,
-                        description: "lead_sermon: {mode: newest|pick_one, sermon_id?: UUID, show_until?: YYYY-MM-DD}; listening_picks: ordered array of up to eight {sermon_id: UUID} objects; verses: array of {date, reference, translation, text} objects."
-                      }
+                        properties: %{
+                          lead_sermon: %{
+                            type: "object",
+                            required: ["mode"],
+                            properties: %{
+                              mode: %{
+                                type: "string",
+                                enum: ["newest", "pick_one"],
+                                description: "Use newest to feature the latest published sermon, or pick_one to feature sermon_id."
+                              },
+                              sermon_id: %{
+                                type: ["string", "null"],
+                                format: "uuid",
+                                description: "Required when mode is pick_one; null is allowed when mode is newest."
+                              },
+                              show_until: %{
+                                type: ["string", "null"],
+                                format: "date",
+                                description: "Optional date after which the lead sermon selection expires."
+                              }
+                            },
+                            additionalProperties: false
+                          },
+                          listening_picks: %{
+                            type: "array",
+                            maxItems: 8,
+                            description: "Ordered list of sermons shown in the For your listening section. An empty array is allowed.",
+                            items: %{
+                              type: "object",
+                              required: ["sermon_id"],
+                              properties: %{
+                                sermon_id: %{type: "string", format: "uuid"}
+                              },
+                              additionalProperties: false
+                            }
+                          },
+                          verses: %{
+                            type: "array",
+                            description: "Verses scheduled by calendar date. An empty array is allowed; dates must be unique.",
+                            items: %{
+                              type: "object",
+                              required: ["date", "reference", "translation", "text"],
+                              properties: %{
+                                date: %{type: "string", format: "date", example: "2026-12-11"},
+                                reference: %{type: "string", minLength: 1, example: "Proverbs 18:10"},
+                                translation: %{type: "string", minLength: 1, example: "KJV"},
+                                text: %{type: "string", minLength: 1}
+                              },
+                              additionalProperties: false
+                            }
+                          }
+                        },
+                        additionalProperties: false
+                      },
+                      lock_version: %{type: "integer", minimum: 1}
+                    },
+                    example: %{
+                      config: %{
+                        lead_sermon: %{
+                          mode: "pick_one",
+                          sermon_id: "c850188e-8781-b4aa-4100-13bd328b7ad9",
+                          show_until: "2026-12-12"
+                        },
+                        listening_picks: [],
+                        verses: []
+                      },
+                      lock_version: 1
                     },
                     additionalProperties: false
                   }
