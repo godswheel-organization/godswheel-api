@@ -25,8 +25,8 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
       true ->
         with :ok <- validate_sermons(sermons),
-             :ok <- validate_scriptures(sermons),
-             do: create_batch(metadata, sermons)
+             {:ok, scripture_validations} <- validate_scriptures(sermons),
+             do: create_batch(metadata, sermons, scripture_validations)
     end
   end
 
@@ -48,9 +48,15 @@ defmodule GodsWheel.Sermons.UploadBatches do
           "The sermon requires a title, description, an audio declaration with filename, content type, size and positive duration in seconds, at least one scripture reference, and valid publication details."}}
 
       true ->
-        with :ok <- validate_references(Map.get(sermon, "scriptures", [])),
-             {:ok, upload} <- create_single_upload(metadata, sermon) do
-          {:ok, %{upload_id: upload.id, files: %{upload_id: upload.id}}}
+        with {:ok, scripture_validation} <-
+               validate_references(Map.get(sermon, "scriptures", [])),
+             {:ok, upload} <- create_single_upload(metadata, sermon, scripture_validation) do
+          {:ok,
+           %{
+             upload_id: upload.id,
+             files: %{upload_id: upload.id},
+             scripture_validation: scripture_validation
+           }}
         end
     end
   end
@@ -110,7 +116,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
   defp valid_single_metadata?(_), do: false
 
-  defp create_single_upload(batch_metadata, item) do
+  defp create_single_upload(batch_metadata, item, scripture_validation) do
     Repo.transaction(fn ->
       speaker = Repo.get(Speaker, batch_metadata["speaker"])
       if is_nil(speaker), do: Repo.rollback(:invalid_speaker)
@@ -139,6 +145,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
         "speaker_id" => speaker.id,
         "category_ids" => Enum.map(categories, & &1.id),
         "scriptures" => Map.get(item, "scriptures", []),
+        "scripture_validation" => scripture_validation,
         "publication" => item["publication"],
         "scheduled_date" => item["scheduled_date"],
         "scheduled_time" => item["scheduled_time"]
@@ -238,8 +245,10 @@ defmodule GodsWheel.Sermons.UploadBatches do
       is_binary(description) and String.trim(description) != "" and
       String.length(description) <= 1_000 and
       (is_nil(item["source"]) or is_binary(item["source"])) and
-      is_list(scriptures) and scriptures != [] and valid_audio?(item["audio"]) and
-      valid_thumbnail?(item["thumbnail"]) and valid_publication?(item)
+      is_list(scriptures) and scriptures != [] and
+      Enum.all?(scriptures, &valid_scripture_payload?/1) and
+      valid_audio?(item["audio"]) and valid_thumbnail?(item["thumbnail"]) and
+      valid_publication?(item)
   end
 
   defp valid_publication?(%{"publication" => publication})
@@ -279,6 +288,21 @@ defmodule GodsWheel.Sermons.UploadBatches do
     end
   end
 
+  # Validate only the payload shape needed to persist a reference. Whether
+  # the book, chapter, or verse actually exists is advisory and handled by the
+  # Bible API validator.
+  defp valid_scripture_payload?(%{
+         "book" => book,
+         "chapter" => chapter,
+         "start_verse" => start_verse,
+         "end_verse" => end_verse
+       }) do
+    is_binary(book) and String.trim(book) != "" and is_integer(chapter) and chapter > 0 and
+      is_integer(start_verse) and start_verse > 0 and is_integer(end_verse) and end_verse > 0
+  end
+
+  defp valid_scripture_payload?(_), do: false
+
   defp valid_audio?(%{
          "filename" => filename,
          "content_type" => type,
@@ -309,15 +333,19 @@ defmodule GodsWheel.Sermons.UploadBatches do
   defp valid_uuid?(_), do: false
 
   defp validate_scriptures(sermons) do
-    Enum.reduce_while(sermons, :ok, fn item, :ok ->
+    Enum.reduce_while(sermons, {:ok, []}, fn item, {:ok, validations} ->
       case validate_references(Map.get(item, "scriptures", [])) do
-        :ok -> {:cont, :ok}
+        {:ok, result} -> {:cont, {:ok, [result | validations]}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
+    |> case do
+      {:ok, validations} -> {:ok, Enum.reverse(validations)}
+      error -> error
+    end
   end
 
-  defp create_batch(batch_metadata, sermons) do
+  defp create_batch(batch_metadata, sermons, scripture_validations) do
     Repo.transaction(fn ->
       speaker = Repo.get(Speaker, batch_metadata["speaker"])
       if is_nil(speaker), do: Repo.rollback(:invalid_speaker)
@@ -332,8 +360,9 @@ defmodule GodsWheel.Sermons.UploadBatches do
         )
 
       uploads =
-        Enum.map(sermons, fn item ->
-          case create_upload(batch, batch_metadata, speaker, categories, item) do
+        Enum.zip(sermons, scripture_validations)
+        |> Enum.map(fn {item, scripture_validation} ->
+          case create_upload(batch, batch_metadata, speaker, categories, item, scripture_validation) do
             {:ok, upload, files} -> %{upload_id: upload.id, upload: upload, files: files}
             {:error, reason} -> Repo.rollback(reason)
           end
@@ -347,7 +376,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
     end
   end
 
-  defp create_upload(batch, batch_metadata, speaker, categories, item) do
+  defp create_upload(batch, batch_metadata, speaker, categories, item, scripture_validation) do
     audio = item["audio"]
     id = Ecto.UUID.generate()
 
@@ -369,6 +398,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
       "speaker_id" => speaker.id,
       "category_ids" => Enum.map(categories, & &1.id),
       "scriptures" => Map.get(item, "scriptures", []),
+        "scripture_validation" => scripture_validation,
       "publication" => item["publication"],
       "scheduled_date" => item["scheduled_date"],
       "scheduled_time" => item["scheduled_time"]

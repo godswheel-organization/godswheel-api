@@ -30,6 +30,12 @@ defmodule GodsWheelWeb.Sermon.SermonController do
     attrs = Map.drop(params, ["id"])
 
     case Sermons.update_sermon(id, attrs) do
+      {:ok, sermon, scripture_validation} ->
+        json(
+          conn,
+          SermonJSON.show(sermon, conn.assigns[:current_user], scripture_validation)
+        )
+
       {:ok, sermon} ->
         json(conn, SermonJSON.show(sermon, conn.assigns[:current_user]))
 
@@ -44,22 +50,14 @@ defmodule GodsWheelWeb.Sermon.SermonController do
           "Provide at least one editable sermon field."
         )
 
-      {:error, :bible_api_unavailable} ->
-        Response.send_error(
-          conn,
-          :service_unavailable,
-          "bible_api_unavailable",
-          "Scripture validation is temporarily unavailable."
-        )
-
-      {:error, {:invalid_scripture, message}} ->
-        Response.send_error(conn, :unprocessable_entity, "invalid_scripture", message)
-
       {:error, {:invalid_publication, message}} ->
         Response.send_error(conn, :unprocessable_entity, "invalid_publication", message)
 
       {:error, {:invalid_categories, message}} ->
         Response.send_error(conn, :unprocessable_entity, "invalid_categories", message)
+
+      {:error, {:invalid_scriptures, message}} ->
+        Response.send_error(conn, :unprocessable_entity, "invalid_scriptures", message)
 
       {:error, :invalid_ids} ->
         Response.send_error(

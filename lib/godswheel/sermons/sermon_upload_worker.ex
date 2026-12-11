@@ -4,7 +4,6 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
   import Ecto.Query
   alias GodsWheel.Repo
   alias GodsWheel.Sermons.{Category, Scripture, Sermon, SermonUpload, SermonUploadBatch}
-  alias GodsWheel.Sermons.Bible.ReferenceValidator
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"upload_id" => upload_id}}) do
@@ -25,14 +24,10 @@ defmodule GodsWheel.Sermons.SermonUploadWorker do
     metadata = upload.metadata
     scriptures = Map.get(metadata, "scriptures", [])
 
-    with :ok <- ReferenceValidator.validate(scriptures),
-         {:ok, sermon} <- insert_sermon(upload, metadata, scriptures) do
-      if upload.batch_id, do: update_batch(upload.batch_id)
-      _ = sermon
-      :ok
-    else
-      {:error, :bible_api_unavailable} ->
-        {:error, :bible_api_unavailable}
+    case insert_sermon(upload, metadata, scriptures) do
+      {:ok, _sermon} ->
+        if upload.batch_id, do: update_batch(upload.batch_id)
+        :ok
 
       {:error, reason} ->
         mark_failed(upload, reason)

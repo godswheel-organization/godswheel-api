@@ -18,7 +18,7 @@ defmodule GodsWheel.Sermons.Bible.ReferenceValidatorTest do
     :ok
   end
 
-  test "accepts a single verse from the Midvash v1 data envelope" do
+  test "marks a single verse from the Midvash v1 data envelope as verified" do
     Req.Test.stub(__MODULE__, fn conn ->
       {:ok, params, conn} = Plug.Conn.fetch_query_params(conn)
       assert params["q"] == "Hebrews 1:1"
@@ -38,10 +38,13 @@ defmodule GodsWheel.Sermons.Bible.ReferenceValidatorTest do
       )
     end)
 
-    assert :ok = ReferenceValidator.validate([scripture(1, 1)])
+    assert {:ok, [%{status: "verified", reference: reference}]} =
+             ReferenceValidator.validate([scripture(1, 1)])
+
+    assert reference == scripture(1, 1)
   end
 
-  test "accepts a verse range from the Midvash v1 data envelope" do
+  test "marks a verse range from the Midvash v1 data envelope as verified" do
     Req.Test.stub(__MODULE__, fn conn ->
       {:ok, params, conn} = Plug.Conn.fetch_query_params(conn)
       assert params["q"] == "Hebrews 1:1-12"
@@ -61,32 +64,69 @@ defmodule GodsWheel.Sermons.Bible.ReferenceValidatorTest do
       )
     end)
 
-    assert :ok = ReferenceValidator.validate([scripture(1, 12)])
+    assert {:ok, [%{status: "verified"}]} =
+             ReferenceValidator.validate([scripture(1, 12)])
   end
 
-  test "rejects a successful response with malformed parse data" do
-    Req.Test.stub(__MODULE__, fn conn ->
-      Plug.Conn.resp(conn, 200, Jason.encode!(%{data: %{book_slug: "hebrews"}}))
-    end)
-
-    assert {:error, {:invalid_scripture, "Hebrews 1:1"}} =
-             ReferenceValidator.validate([scripture(1, 1)])
-  end
-
-  test "treats a client error as an invalid scripture reference" do
+  test "marks a client error as invalid without failing validation" do
     Req.Test.stub(__MODULE__, fn conn ->
       Plug.Conn.resp(conn, 400, Jason.encode!(%{error: %{code: "INVALID_REFERENCE"}}))
     end)
 
-    assert {:error, {:invalid_scripture, "Hebrews 1:1"}} =
+    assert {:ok, [%{status: "invalid", message: message}]} =
+             ReferenceValidator.validate([scripture(1, 1)])
+
+    assert message =~ "not recognized"
+  end
+
+  test "marks a server error as unverified without failing validation" do
+    Req.Test.stub(__MODULE__, fn conn -> Plug.Conn.resp(conn, 503, "unavailable") end)
+
+    assert {:ok, [%{status: "unverified"}]} =
              ReferenceValidator.validate([scripture(1, 1)])
   end
 
-  test "treats a server error as an unavailable Bible API" do
-    Req.Test.stub(__MODULE__, fn conn -> Plug.Conn.resp(conn, 503, "unavailable") end)
+  test "marks a malformed successful response as unverified" do
+    Req.Test.stub(__MODULE__, fn conn ->
+      Plug.Conn.resp(conn, 200, Jason.encode!(%{data: %{book_slug: "hebrews"}}))
+    end)
 
-    assert {:error, :bible_api_unavailable} =
+    assert {:ok, [%{status: "unverified"}]} =
              ReferenceValidator.validate([scripture(1, 1)])
+  end
+
+  test "marks malformed local reference data invalid without calling the API" do
+    assert {:ok, [%{status: "invalid"}]} =
+             ReferenceValidator.validate([%{"book" => "Hebrews"}])
+  end
+
+  test "continues validating remaining references after an invalid reference" do
+    Req.Test.stub(__MODULE__, fn conn ->
+      {:ok, params, conn} = Plug.Conn.fetch_query_params(conn)
+
+      if params["q"] == "Johan 3:16" do
+        Plug.Conn.resp(conn, 400, Jason.encode!(%{error: %{code: "INVALID_REFERENCE"}}))
+      else
+        Plug.Conn.resp(
+          conn,
+          200,
+          Jason.encode!(%{
+            data: %{
+              book_slug: "john",
+              chapter: 3,
+              verse_start: 16,
+              verse_end: 16
+            }
+          })
+        )
+      end
+    end)
+
+    assert {:ok, [%{status: "invalid"}, %{status: "verified"}]} =
+             ReferenceValidator.validate([
+               %{"book" => "Johan", "chapter" => 3, "start_verse" => 16, "end_verse" => 16},
+               %{"book" => "John", "chapter" => 3, "start_verse" => 16, "end_verse" => 16}
+             ])
   end
 
   defp scripture(start_verse, end_verse) do

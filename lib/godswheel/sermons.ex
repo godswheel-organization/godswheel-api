@@ -296,6 +296,9 @@ defmodule GodsWheel.Sermons do
   def update_sermon(id, attrs) when is_map(attrs) do
     with {:ok, sermon_id} <- cast_uuid(id),
          {:ok, attrs} <- normalize_sermon_update(attrs) do
+      scripture_validation = Map.get(attrs, :scripture_validation)
+      attrs = Map.delete(attrs, :scripture_validation)
+
       result =
         try do
           Repo.transaction(fn ->
@@ -347,8 +350,14 @@ defmodule GodsWheel.Sermons do
         end
 
       case result do
-        {:ok, sermon} -> {:ok, sermon}
-        {:error, reason} -> {:error, reason}
+        {:ok, sermon} when is_list(scripture_validation) ->
+          {:ok, sermon, scripture_validation}
+
+        {:ok, sermon} ->
+          {:ok, sermon}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
@@ -445,7 +454,11 @@ defmodule GodsWheel.Sermons do
          {:ok, attrs} <- normalize_category_ids(attrs),
          {:ok, attrs} <- normalize_scriptures(attrs) do
       attrs =
-        Map.take(attrs, @editable_sermon_fields ++ [:published_at, :category_ids, :scriptures])
+        Map.take(
+          attrs,
+          @editable_sermon_fields ++
+            [:published_at, :category_ids, :scriptures, :scripture_validation]
+        )
 
       if map_size(attrs) == 0, do: {:error, :empty_update}, else: {:ok, attrs}
     end
@@ -499,15 +512,37 @@ defmodule GodsWheel.Sermons do
         {:ok, attrs}
 
       {:ok, scriptures} when is_list(scriptures) ->
-        case GodsWheel.Sermons.Bible.ReferenceValidator.validate(scriptures) do
-          :ok -> {:ok, Map.put(attrs, :scriptures, scriptures)}
-          {:error, reason} -> {:error, reason}
+        if Enum.all?(scriptures, &valid_scripture_payload?/1) do
+          # Scripture existence is advisory. An unavailable or rejecting Bible
+          # API must not prevent an administrator from updating sermon metadata.
+          {:ok, validation} = GodsWheel.Sermons.Bible.ReferenceValidator.validate(scriptures)
+
+          {:ok,
+           attrs
+           |> Map.put(:scriptures, scriptures)
+           |> Map.put(:scripture_validation, validation)}
+        else
+          {:error,
+           {:invalid_scriptures,
+            "Each scripture requires a book, positive chapter, and positive start_verse and end_verse integers."}}
         end
 
       {:ok, _} ->
         {:error, {:invalid_scriptures, "scriptures must be a list"}}
     end
   end
+
+  defp valid_scripture_payload?(%{
+         "book" => book,
+         "chapter" => chapter,
+         "start_verse" => start_verse,
+         "end_verse" => end_verse
+       }) do
+    is_binary(book) and String.trim(book) != "" and is_integer(chapter) and chapter > 0 and
+      is_integer(start_verse) and start_verse > 0 and is_integer(end_verse) and end_verse > 0
+  end
+
+  defp valid_scripture_payload?(_), do: false
 
   defp fetch_scriptures!(references) do
     Enum.map(references, fn attrs ->

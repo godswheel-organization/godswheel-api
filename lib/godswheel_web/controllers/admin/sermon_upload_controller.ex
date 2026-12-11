@@ -11,17 +11,6 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
       {:error, {:invalid_sermon_upload, message}} ->
         Response.send_error(conn, :unprocessable_entity, "invalid_sermon_upload", message)
 
-      {:error, {:invalid_scripture, message}} ->
-        Response.send_error(conn, :unprocessable_entity, "invalid_scripture", message)
-
-      {:error, :bible_api_unavailable} ->
-        Response.send_error(
-          conn,
-          :service_unavailable,
-          "bible_api_unavailable",
-          "Scripture validation is temporarily unavailable."
-        )
-
       {:error, :invalid_speaker} ->
         Response.send_error(
           conn,
@@ -139,17 +128,6 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
       {:error, {:invalid_sermon_upload, message}} ->
         Response.send_error(conn, :unprocessable_entity, "invalid_sermon_upload", message)
 
-      {:error, {:invalid_scripture, message}} ->
-        Response.send_error(conn, :unprocessable_entity, "invalid_scripture", message)
-
-      {:error, :bible_api_unavailable} ->
-        Response.send_error(
-          conn,
-          :service_unavailable,
-          "bible_api_unavailable",
-          "Scripture validation is temporarily unavailable."
-        )
-
       {:error, :invalid_speaker} ->
         Response.send_error(
           conn,
@@ -191,8 +169,12 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
         updated_at: batch.updated_at
       },
       uploads:
-        Enum.map(uploads, fn %{upload_id: upload_id, files: files} ->
-          %{upload_id: upload_id, files: files}
+        Enum.map(uploads, fn %{upload_id: upload_id, upload: upload, files: files} ->
+          %{
+            upload_id: upload_id,
+            files: files,
+            scripture_validation: upload.metadata["scripture_validation"] || []
+          }
         end)
     }
   end

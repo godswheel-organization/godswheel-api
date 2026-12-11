@@ -335,7 +335,7 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Admin"],
             summary: "Update a sermon",
             description:
-              "Updates one sermon. Only supplied fields are changed. category_ids and scriptures replace the sermon’s current associations when supplied. publication accepts draft, published, or scheduled; scheduled requires a future published_at timestamp. Audio and thumbnail replacement are handled separately from metadata updates.",
+              "Updates one sermon. Only supplied fields are changed. category_ids and scriptures replace the sermon’s current associations when supplied. When scriptures are supplied, the response includes scriptureValidation with verified, invalid, or unverified results. Scripture references are checked on a best-effort basis and never block the update when invalid or when the Bible API is unavailable. publication accepts draft, published, or scheduled; scheduled requires a future published_at timestamp. Audio and thumbnail replacement are handled separately from metadata updates.",
             security: [%{BearerAuth: []}],
             parameters: [
               %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
@@ -382,8 +382,11 @@ defmodule GodsWheelWeb.OpenApiController do
             responses: %{
               "200" => response("Updated sermon.", "SermonResponse"),
               "404" => response("Sermon not found.", "ErrorResponse"),
-              "422" => response("Invalid sermon attributes.", "ErrorResponse"),
-              "503" => response("Scripture validation is unavailable.", "ErrorResponse")
+              "422" =>
+                response(
+                  "Invalid sermon attributes or malformed scripture payload structure. A scripture reference that is not recognized does not produce this response.",
+                  "ErrorResponse"
+                ),
             }
           }
         },
@@ -439,7 +442,7 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Admin"],
             summary: "Initialize a standalone sermon upload",
             description:
-              "Initializes one sermon upload without creating an upload batch. Speaker and categories must be supplied as existing UUIDs; catalogue records are created separately. Each sermon requires a non-empty description and at least one valid scripture reference. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
+              "Initializes one sermon upload without creating an upload batch. Speaker and categories must be supplied as existing UUIDs; catalogue records are created separately. Each sermon requires a non-empty description and at least one scripture reference. Scripture validation is advisory: the upload is initialized even when a reference is invalid or the Bible API is unavailable. The response reports each reference as verified, invalid, or unverified. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
@@ -469,13 +472,89 @@ defmodule GodsWheelWeb.OpenApiController do
               }
             },
             responses: %{
-              "201" => %{description: "Standalone upload initialized with an upload ID."},
+              "201" => %{
+                description: "Standalone upload initialized. Scripture validation is advisory and is reported per reference.",
+                content: %{
+                  "application/json" => %{
+                    examples: %{
+                      verified_scripture: %{
+                        summary: "A recognized scripture reference",
+                        value: %{
+                          success: true,
+                          data: %{
+                            uploadId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                            files: %{uploadId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+                            scriptureValidation: [
+                              %{
+                                reference: %{book: "Hebrews", chapter: 11, startVerse: 1, endVerse: 1},
+                                status: "verified",
+                                message: "Scripture reference verified successfully."
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      invalid_book: %{
+                        summary: "An unrecognized book name does not block initialization",
+                        value: %{
+                          success: true,
+                          data: %{
+                            uploadId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                            files: %{uploadId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
+                            scriptureValidation: [
+                              %{
+                                reference: %{book: "Johan", chapter: 3, startVerse: 16, endVerse: 16},
+                                status: "invalid",
+                                message: "The scripture reference was not recognized."
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      invalid_verse: %{
+                        summary: "A verse that does not exist does not block initialization",
+                        value: %{
+                          success: true,
+                          data: %{
+                            uploadId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                            files: %{uploadId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc"},
+                            scriptureValidation: [
+                              %{
+                                reference: %{book: "John", chapter: 3, startVerse: 999, endVerse: 999},
+                                status: "invalid",
+                                message: "The scripture reference was not recognized."
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      bible_api_unavailable: %{
+                        summary: "An unavailable Bible API does not block initialization",
+                        value: %{
+                          success: true,
+                          data: %{
+                            uploadId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                            files: %{uploadId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd"},
+                            scriptureValidation: [
+                              %{
+                                reference: %{book: "John", chapter: 3, startVerse: 16, endVerse: 16},
+                                status: "unverified",
+                                message: "Scripture validation could not be completed."
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "422" =>
                 response(
                   "Invalid metadata, speaker/category reference, sermon declaration, or publication schedule.",
                   "ErrorResponse"
                 ),
-              "503" => response("Bible validation unavailable.", "ErrorResponse")
+              "503" => response("Object storage or another upload dependency is unavailable.", "ErrorResponse")
             }
           }
         },
@@ -523,7 +602,7 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Admin"],
             summary: "Initialize sermon upload batch",
             description:
-              "Creates 1–5 pending sermon uploads. Language, an existing speaker UUID, and one or more existing category UUIDs are supplied once in batch metadata and shared by every sermon. Speaker and category creation are separate catalogue operations; inline creation is not supported. Each sermon requires its own title, non-empty description, at least one scripture reference, audio declaration, and publication status. Source is optional and supplied independently per sermon. For scheduled sermons, scheduled_date and scheduled_time are interpreted as UTC and must describe a future time. Send each actual audio file and optional thumbnail as multipart/form-data to its upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file).",
+              "Creates 1–5 pending sermon uploads. Language, an existing speaker UUID, and one or more existing category UUIDs are supplied once in batch metadata and shared by every sermon. Speaker and category creation are separate catalogue operations; inline creation is not supported. Each sermon requires its own title, non-empty description, at least one scripture reference, audio declaration, and publication status. Scripture validation is advisory and does not block initialization: each reference is reported as verified, invalid, or unverified. Source is optional and supplied independently per sermon. For scheduled sermons, scheduled_date and scheduled_time are interpreted as UTC and must describe a future time. Send each actual audio file and optional thumbnail as multipart/form-data to its upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file).",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
@@ -642,7 +721,7 @@ defmodule GodsWheelWeb.OpenApiController do
                               type: "array",
                               minItems: 1,
                               description:
-                                "At least one scripture reference is required for every sermon.",
+                                "At least one scripture reference is required for every sermon. References are validated on a best-effort basis; invalid references and Bible API outages do not block upload initialization. Each result is returned as verified, invalid, or unverified.",
                               items: %{
                                 type: "object",
                                 required: ["book", "chapter", "start_verse", "end_verse"],
@@ -720,13 +799,55 @@ defmodule GodsWheelWeb.OpenApiController do
               }
             },
             responses: %{
-              "201" => %{description: "Batch initialized with upload IDs."},
+              "201" => %{
+                description: "Batch initialized with upload IDs and per-reference scripture validation results.",
+                content: %{
+                  "application/json" => %{
+                    example: %{
+                      success: true,
+                      data: %{
+                        batch: %{
+                          id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                          status: "pending",
+                          totalCount: 2,
+                          completedCount: 0,
+                          failedCount: 0
+                        },
+                        uploads: [
+                          %{
+                            uploadId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                            files: %{uploadId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"},
+                            scriptureValidation: [
+                              %{
+                                reference: %{book: "Johan", chapter: 3, startVerse: 16, endVerse: 16},
+                                status: "invalid",
+                                message: "The scripture reference was not recognized."
+                              }
+                            ]
+                          },
+                          %{
+                            uploadId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                            files: %{uploadId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
+                            scriptureValidation: [
+                              %{
+                                reference: %{book: "John", chapter: 3, startVerse: 16, endVerse: 16},
+                                status: "unverified",
+                                message: "Scripture validation could not be completed."
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
               "422" =>
                 response(
                   "Invalid batch metadata, speaker/category reference, sermon declaration, or publication schedule.",
                   "ErrorResponse"
                 ),
-              "503" => response("Storage or Bible validation unavailable.", "ErrorResponse")
+              "503" => response("Object storage or another upload dependency is unavailable.", "ErrorResponse")
             }
           }
         },
@@ -1587,6 +1708,28 @@ defmodule GodsWheelWeb.OpenApiController do
                 audioUrl: string_schema("Audio resource URL"),
                 thumbnailUrl: string_schema("Thumbnail URL"),
                 scriptures: %{type: "array", items: ref_schema("Scripture")},
+                scriptureValidation: %{
+                  type: "array",
+                  description:
+                    "Included when scriptures are supplied in an update. Validation is advisory.",
+                  items:
+                    object_schema(
+                      %{
+                        reference: object_schema(
+                          %{
+                            book: %{type: "string"},
+                            chapter: %{type: "integer"},
+                            startVerse: %{type: "integer"},
+                            endVerse: %{type: "integer"}
+                          },
+                          ["book", "chapter", "startVerse", "endVerse"]
+                        ),
+                        status: %{type: "string", enum: ["verified", "invalid", "unverified"]},
+                        message: %{type: "string"}
+                      },
+                      ["reference", "status", "message"]
+                    )
+                },
                 durationSeconds: %{type: ["integer", "null"]},
                 language: string_schema("Language"),
                 status: %{

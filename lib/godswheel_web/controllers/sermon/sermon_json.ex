@@ -12,6 +12,14 @@ defmodule GodsWheelWeb.Sermon.SermonJSON do
     GodsWheelWeb.Response.success(sermon(sermon, user, DateTime.utc_now()))
   end
 
+  def show(sermon, user, scripture_validation) do
+    data =
+      sermon(sermon, user, DateTime.utc_now())
+      |> Map.put(:scripture_validation, scripture_validation)
+
+    GodsWheelWeb.Response.success(data)
+  end
+
   def categories(%{entries: entries, meta: meta}) do
     GodsWheelWeb.Response.success(
       Enum.map(entries, &category/1),
