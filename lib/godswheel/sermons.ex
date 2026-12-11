@@ -816,7 +816,7 @@ defmodule GodsWheel.Sermons do
     with {:ok, category} <- get_category(id) do
       if Repo.exists?(
            from association in "sermon_categories",
-             where: field(association, :category_id) == ^category.id
+             where: type(field(association, :category_id), :binary_id) == ^category.id
          ) do
         {:error, :in_use}
       else
@@ -1014,8 +1014,8 @@ defmodule GodsWheel.Sermons do
     scripture_query =
       from scripture in Scripture,
         join: association in "sermon_scriptures",
-        on: field(association, :scripture_id) == scripture.id,
-        where: field(association, :sermon_id) == parent_as(:sermon).id
+        on: type(field(association, :scripture_id), :binary_id) == scripture.id,
+        where: type(field(association, :sermon_id), :binary_id) == parent_as(:sermon).id
 
     scripture_query =
       scripture_query
