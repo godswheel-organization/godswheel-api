@@ -128,6 +128,40 @@ defmodule GodsWheelWeb.Admin.UserController do
     end
   end
 
+  def reactivate(conn, %{"id" => id}) do
+    case Accounts.admin_reactivate_user(id) do
+      {:ok, {:reactivated, user}} ->
+        Response.send_success(conn, :ok, %{
+          id: user.id,
+          status: "active",
+          deactivated_at: nil,
+          message: "The account has been reactivated. The user can sign in again."
+        })
+
+      {:ok, {:already_active, user}} ->
+        Response.send_success(conn, :ok, %{
+          id: user.id,
+          status: "active",
+          deactivated_at: nil,
+          message: "The account is already active."
+        })
+
+      {:error, :invalid_id} ->
+        Response.send_validation_errors(conn, %{id: ["must be a valid UUID"]})
+
+      {:error, :not_found} ->
+        not_found(conn)
+
+      {:error, :not_allowed} ->
+        Response.send_error(
+          conn,
+          :conflict,
+          "admin_account_protected",
+          "Administrator accounts cannot be reactivated through listener management."
+        )
+    end
+  end
+
   defp not_found(conn) do
     Response.send_error(conn, :not_found, "user_not_found", "The requested listener does not exist.")
   end

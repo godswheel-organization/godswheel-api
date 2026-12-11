@@ -262,6 +262,47 @@ defmodule GodsWheel.Accounts do
 
   def admin_deactivate_user(_id), do: {:error, :invalid_id}
 
+  def admin_reactivate_user(id) when is_binary(id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id) do
+      Repo.transaction(fn ->
+        user =
+          Repo.one(
+            from(user in User, where: user.id == ^uuid, lock: "FOR UPDATE")
+          )
+
+        case user do
+          nil ->
+            Repo.rollback(:not_found)
+
+          %User{is_admin: true} ->
+            Repo.rollback(:not_allowed)
+
+          %User{deactivated_at: nil} = user ->
+            {:already_active, user}
+
+          %User{} = user ->
+            case user
+                 |> Ecto.Changeset.change(deactivated_at: nil)
+                 |> Repo.update() do
+              {:ok, reactivated_user} ->
+                {:reactivated, reactivated_user}
+
+              {:error, changeset} ->
+                Repo.rollback(changeset)
+            end
+        end
+      end)
+      |> case do
+        {:ok, result} -> {:ok, result}
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      :error -> {:error, :invalid_id}
+    end
+  end
+
+  def admin_reactivate_user(_id), do: {:error, :invalid_id}
+
   defp positive_integer_param(params, key, default) do
     case Map.get(params, key) do
       nil ->

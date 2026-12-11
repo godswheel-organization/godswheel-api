@@ -32,6 +32,7 @@ defmodule GodsWheelWeb.Router do
     pipe_through :api
 
     get "/health", HealthController, :show
+    get "/home", HomeController, :show
     get "/health/live", HealthController, :live
     get "/legal/terms", LegalController, :terms
     get "/legal/privacy", LegalController, :privacy
@@ -85,11 +86,16 @@ defmodule GodsWheelWeb.Router do
     pipe_through [:api, :authenticated_api, :admin_api]
 
     get "/auth/me", AdminAuthController, :me
+    get "/home-curation", Admin.HomeCurationController, :show
+    put "/home-curation/draft", Admin.HomeCurationController, :save_draft
+    post "/home-curation/publish", Admin.HomeCurationController, :publish
+    post "/home-curation/discard", Admin.HomeCurationController, :discard
     get "/users", Admin.UserController, :index
     get "/users/:id", Admin.UserController, :show
     post "/users/:id/resend-verification", Admin.UserController, :resend_verification
     post "/users/:id/logout-all", Admin.UserController, :logout_all
     post "/users/:id/deactivate", Admin.UserController, :deactivate
+    post "/users/:id/reactivate", Admin.UserController, :reactivate
     get "/sermon-reports", Admin.SermonReportController, :index
     get "/sermon-reports/:id", Admin.SermonReportController, :show
     patch "/sermon-reports/:id", Admin.SermonReportController, :update

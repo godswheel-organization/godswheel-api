@@ -51,12 +51,114 @@ defmodule GodsWheelWeb.OpenApiController do
           name: "Admin",
           description: "Administrator authentication and administrative operations"
         },
+        %{name: "Home", description: "Published listener-facing home screen content"},
         %{name: "Sermons", description: "Public sermon discovery and catalogue"},
         %{name: "Categories", description: "Public sermon categories"},
         %{name: "Speakers", description: "Public sermon speakers"},
         %{name: "Legal", description: "Public legal documents"}
       ],
       paths: %{
+        "/api/v1/home" => %{
+          get: %{
+            tags: ["Home"],
+            summary: "Get published home screen",
+            description: "Returns only published home curation: lead sermon, ordered listening picks, and the verse scheduled for the current UTC date. Draft changes are never exposed.",
+            responses: %{"200" => %{description: "Published home screen configuration."}}
+          }
+        },
+        "/api/v1/admin/home-curation" => %{
+          get: %{
+            tags: ["Admin"],
+            summary: "Get home curation draft and published configuration",
+            security: [%{BearerAuth: []}],
+            responses: %{
+              "200" => %{description: "Draft and published home curation, including the current lock version."},
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse")
+            }
+          }
+        },
+        "/api/v1/admin/home-curation/draft" => %{
+          put: %{
+            tags: ["Admin"],
+            summary: "Save home curation draft",
+            description: "Replaces the complete draft configuration. Saving does not change listener-facing content. The lock_version returned by GET is required to prevent lost updates.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema: %{
+                    type: "object",
+                    required: ["config", "lock_version"],
+                    properties: %{
+                      lock_version: %{type: "integer", minimum: 1},
+                      config: %{
+                        type: "object",
+                        required: ["lead_sermon", "listening_picks", "verses"],
+                        additionalProperties: true,
+                        description: "lead_sermon: {mode: newest|pick_one, sermon_id?: UUID, show_until?: YYYY-MM-DD}; listening_picks: ordered array of up to eight {sermon_id: UUID} objects; verses: array of {date, reference, translation, text} objects."
+                      }
+                    },
+                    additionalProperties: false
+                  }
+                }
+              }
+            },
+            responses: %{
+              "200" => %{description: "Draft saved."},
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "409" => response("The draft changed since it was loaded.", "ErrorResponse"),
+              "422" => response("Field-level configuration validation errors.", "ValidationError")
+            }
+          }
+        },
+        "/api/v1/admin/home-curation/publish" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Publish home curation draft",
+            description: "Revalidates selected sermons and atomically replaces the published configuration with the current draft.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema: object_schema(%{lock_version: %{type: "integer", minimum: 1}}, ["lock_version"])
+                }
+              }
+            },
+            responses: %{
+              "200" => %{description: "Draft published."},
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "409" => response("The draft changed since it was loaded.", "ErrorResponse"),
+              "422" => response("The draft contains invalid or unavailable content.", "ValidationError")
+            }
+          }
+        },
+        "/api/v1/admin/home-curation/discard" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Discard home curation draft",
+            description: "Replaces the draft with the last published configuration.",
+            security: [%{BearerAuth: []}],
+            requestBody: %{
+              required: true,
+              content: %{
+                "application/json" => %{
+                  schema: object_schema(%{lock_version: %{type: "integer", minimum: 1}}, ["lock_version"])
+                }
+              }
+            },
+            responses: %{
+              "200" => %{description: "Draft discarded."},
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "409" => response("The draft changed since it was loaded.", "ErrorResponse")
+            }
+          }
+        },
         "/api/v1/sermons/{sermon_id}/reports" => %{
           post: %{
             tags: ["Sermons"],
@@ -1206,6 +1308,26 @@ defmodule GodsWheelWeb.OpenApiController do
               "403" => response("Administrator access required.", "ErrorResponse"),
               "404" => response("Listener not found.", "ErrorResponse"),
               "409" => response("Administrator accounts cannot be deactivated here.", "ErrorResponse"),
+              "422" => response("Invalid listener UUID.", "ValidationError")
+            }
+          }
+        },
+        "/api/v1/admin/users/{id}/reactivate" => %{
+          post: %{
+            tags: ["Admin"],
+            summary: "Reactivate listener account",
+            description:
+              "Reactivates a previously deactivated listener account. Existing sessions are not restored; the listener must sign in again. Administrator accounts are protected from this operation. Email verification status is preserved.",
+            security: [%{BearerAuth: []}],
+            parameters: [
+              %{name: "id", in: "path", required: true, schema: %{type: "string", format: "uuid"}}
+            ],
+            responses: %{
+              "200" => response("Listener account reactivated or already active.", "AdminUserActionResponse"),
+              "401" => response("Authentication required.", "ErrorResponse"),
+              "403" => response("Administrator access required.", "ErrorResponse"),
+              "404" => response("Listener not found.", "ErrorResponse"),
+              "409" => response("Administrator accounts cannot be reactivated here.", "ErrorResponse"),
               "422" => response("Invalid listener UUID.", "ValidationError")
             }
           }
