@@ -66,6 +66,27 @@ defmodule GodsWheelWeb.Response do
     end
   end
 
+  def send_validation_errors(conn, fields, message \\ nil) when is_map(fields) do
+    message = message || validation_message(fields)
+
+    send_error(
+      conn,
+      :unprocessable_entity,
+      "validation_error",
+      message,
+      %{fields: fields}
+    )
+  end
+
+  defp validation_message(fields) do
+    summary =
+      Enum.map_join(fields, "; ", fn {field, messages} ->
+        "#{field}: #{Enum.join(List.wrap(messages), ", ")}"
+      end)
+
+    if summary == "", do: "Validation failed.", else: "Validation failed: #{summary}."
+  end
+
   def send_changeset_error(
         conn,
         status,
@@ -112,9 +133,23 @@ defmodule GodsWheelWeb.Response do
   defp camelize_key(key) when is_atom(key), do: key |> Atom.to_string() |> camelize_key()
 
   defp camelize_key(key) when is_binary(key) do
-    camelized = Macro.camelize(key)
-    String.downcase(String.first(camelized)) <> String.slice(camelized, 1..-1//1)
+    if String.contains?(key, [".", "[", "]"]) do
+      Regex.split(~r/([.\[\]])/, key, include_captures: true, trim: false)
+      |> Enum.map_join(&camelize_key_segment/1)
+    else
+      camelize_key_segment(key)
+    end
   end
 
   defp camelize_key(key), do: key
+
+  defp camelize_key_segment(""), do: ""
+
+  defp camelize_key_segment(segment) when segment in [".", "[", "]"], do: segment
+
+  defp camelize_key_segment(segment) do
+    camelized = Macro.camelize(segment)
+    String.downcase(String.first(camelized)) <> String.slice(camelized, 1..-1//1)
+  end
+
 end

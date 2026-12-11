@@ -384,7 +384,7 @@ defmodule GodsWheelWeb.OpenApiController do
               "404" => response("Sermon not found.", "ErrorResponse"),
               "422" =>
                 response(
-                  "Invalid sermon attributes or malformed scripture payload structure. A scripture reference that is not recognized does not produce this response.",
+                  "Validation errors identify only the fields that are missing or invalid in details.fields. PATCH requests validate supplied fields only; omitted fields remain unchanged. A scripture reference that is not recognized does not produce this response.",
                   "ErrorResponse"
                 ),
             }
@@ -551,7 +551,7 @@ defmodule GodsWheelWeb.OpenApiController do
               },
               "422" =>
                 response(
-                  "Invalid metadata, speaker/category reference, sermon declaration, or publication schedule.",
+                  "Validation errors identify only the missing or invalid fields in details.fields. Standalone sermon and shared metadata fields are reported independently.",
                   "ErrorResponse"
                 ),
               "503" => response("Object storage or another upload dependency is unavailable.", "ErrorResponse")
@@ -844,7 +844,7 @@ defmodule GodsWheelWeb.OpenApiController do
               },
               "422" =>
                 response(
-                  "Invalid batch metadata, speaker/category reference, sermon declaration, or publication schedule.",
+                  "Validation errors identify only the missing or invalid fields in details.fields. Batch sermon errors use paths such as sermons[0].title; shared metadata errors use paths such as metadata.language.",
                   "ErrorResponse"
                 ),
               "503" => response("Object storage or another upload dependency is unavailable.", "ErrorResponse")
@@ -2088,7 +2088,12 @@ defmodule GodsWheelWeb.OpenApiController do
                     %{
                       code: %{type: "string"},
                       message: string_schema("Human-readable error message"),
-                      details: %{type: ["object", "null"], additionalProperties: true}
+                      details: %{
+                        type: ["object", "null"],
+                        description:
+                          "For validation errors, contains a fields object mapping each invalid field path to an array of messages.",
+                        additionalProperties: true
+                      }
                     },
                     ["code", "message", "details"]
                   )

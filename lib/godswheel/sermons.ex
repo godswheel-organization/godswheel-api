@@ -343,7 +343,7 @@ defmodule GodsWheel.Sermons do
         rescue
           error in Postgrex.Error ->
             if error.postgres[:code] == :foreign_key_violation do
-              {:error, {:invalid_categories, "One or more category IDs do not exist."}}
+              {:error, {:validation_errors, %{"category_ids" => ["contains an unknown category UUID"]}}}
             else
               reraise error, __STACKTRACE__
             end
@@ -440,6 +440,16 @@ defmodule GodsWheel.Sermons do
   def delete_sermons(_ids), do: {:error, :invalid_ids}
 
   defp normalize_sermon_update(attrs) do
+    case validate_sermon_update_fields(attrs) do
+      fields when map_size(fields) > 0 ->
+        {:error, {:validation_errors, fields}}
+
+      _ ->
+        normalize_valid_sermon_update(attrs)
+    end
+  end
+
+  defp normalize_valid_sermon_update(attrs) do
     attrs =
       Enum.reduce(@editable_sermon_fields, %{}, fn field, acc ->
         key = Atom.to_string(field)
@@ -463,6 +473,139 @@ defmodule GodsWheel.Sermons do
       if map_size(attrs) == 0, do: {:error, :empty_update}, else: {:ok, attrs}
     end
   end
+
+  defp validate_sermon_update_fields(attrs) do
+    %{}
+    |> validate_optional_string_field(attrs, "title", 200, true)
+    |> validate_optional_string_field(attrs, "description", 1_000, false)
+    |> validate_optional_string_field(attrs, "source", nil, false)
+    |> validate_optional_string_field(attrs, "language", nil, false)
+    |> validate_optional_uuid_field(attrs, "speaker_id")
+    |> validate_optional_positive_integer_field(attrs, "duration_seconds")
+    |> validate_optional_uuid_list_field(attrs, "category_ids")
+    |> validate_optional_scriptures_field(attrs, "scriptures")
+    |> validate_publication_update_fields(attrs)
+  end
+
+  defp validate_optional_string_field(errors, attrs, key, max_length, non_empty?) do
+    case Map.fetch(attrs, key) do
+      :error -> errors
+      {:ok, value} when is_binary(value) ->
+        cond do
+          non_empty? and String.trim(value) == "" ->
+            put_validation_error(errors, key, "can't be blank")
+          is_integer(max_length) and String.length(value) > max_length ->
+            put_validation_error(errors, key, "must be at most #{max_length} characters")
+          true -> errors
+        end
+      {:ok, _} -> put_validation_error(errors, key, "must be a string")
+    end
+  end
+
+  defp validate_optional_uuid_field(errors, attrs, key) do
+    case Map.fetch(attrs, key) do
+      :error -> errors
+      {:ok, value} when is_binary(value) ->
+        if match?({:ok, _}, Ecto.UUID.cast(value)),
+          do: errors,
+          else: put_validation_error(errors, key, "must be a valid UUID")
+      {:ok, _} ->
+        put_validation_error(errors, key, "must be a valid UUID")
+    end
+  end
+
+  defp validate_optional_positive_integer_field(errors, attrs, key) do
+    case Map.fetch(attrs, key) do
+      :error -> errors
+      {:ok, value} when is_integer(value) and value > 0 -> errors
+      {:ok, _} -> put_validation_error(errors, key, "must be a positive integer")
+    end
+  end
+
+  defp validate_optional_uuid_list_field(errors, attrs, key) do
+    case Map.fetch(attrs, key) do
+      :error -> errors
+      {:ok, values} when is_list(values) and values != [] ->
+        if Enum.all?(values, fn value -> match?({:ok, _}, Ecto.UUID.cast(value)) end),
+          do: errors,
+          else: put_validation_error(errors, key, "must contain only valid UUIDs")
+      {:ok, _} -> put_validation_error(errors, key, "must be a non-empty list of UUIDs")
+    end
+  end
+
+  defp validate_optional_scriptures_field(errors, attrs, key) do
+    case Map.fetch(attrs, key) do
+      :error -> errors
+      {:ok, scriptures} when is_list(scriptures) ->
+        scriptures
+        |> Enum.with_index()
+        |> Enum.reduce(errors, fn {reference, index}, acc ->
+          validate_scripture_update_reference(acc, reference, "#{key}[#{index}]")
+        end)
+      {:ok, _} -> put_validation_error(errors, key, "must be a list")
+    end
+  end
+
+  defp validate_scripture_update_reference(errors, reference, field) when is_map(reference) do
+    errors
+    |> validate_scripture_string(reference, "book", "#{field}.book")
+    |> validate_scripture_positive_integer(reference, "chapter", "#{field}.chapter")
+    |> validate_scripture_positive_integer(reference, "start_verse", "#{field}.start_verse")
+    |> validate_scripture_positive_integer(reference, "end_verse", "#{field}.end_verse")
+  end
+
+  defp validate_scripture_update_reference(errors, _, field),
+    do: put_validation_error(errors, field, "must be an object")
+
+  defp validate_scripture_string(errors, attrs, key, field) do
+    case Map.fetch(attrs, key) do
+      {:ok, value} when is_binary(value) and byte_size(value) > 0 ->
+        if String.trim(value) == "",
+          do: put_validation_error(errors, field, "must be a non-empty string"),
+          else: errors
+      {:ok, _} -> put_validation_error(errors, field, "must be a non-empty string")
+      :error -> put_validation_error(errors, field, "is required")
+    end
+  end
+
+  defp validate_scripture_positive_integer(errors, attrs, key, field) do
+    case Map.fetch(attrs, key) do
+      {:ok, value} when is_integer(value) and value > 0 -> errors
+      {:ok, _} -> put_validation_error(errors, field, "must be a positive integer")
+      :error -> put_validation_error(errors, field, "is required")
+    end
+  end
+
+  defp validate_publication_update_fields(errors, attrs) do
+    errors =
+      case Map.fetch(attrs, "publication") do
+        :error -> errors
+        {:ok, value} when value in ["draft", "published", "scheduled"] -> errors
+        {:ok, _} -> put_validation_error(errors, "publication", "must be draft, published, or scheduled")
+      end
+
+    case Map.fetch(attrs, "published_at") do
+      :error ->
+        if attrs["publication"] == "scheduled",
+          do: put_validation_error(errors, "published_at", "is required for scheduled publication"),
+          else: errors
+
+      {:ok, value} when is_binary(value) ->
+        case DateTime.from_iso8601(value) do
+          {:ok, datetime, _offset} ->
+            if attrs["publication"] == "scheduled" and DateTime.compare(datetime, DateTime.utc_now()) != :gt,
+              do: put_validation_error(errors, "published_at", "must be in the future"),
+              else: errors
+          _ -> put_validation_error(errors, "published_at", "must be a valid ISO-8601 timestamp")
+        end
+
+      {:ok, _} ->
+        put_validation_error(errors, "published_at", "must be a valid ISO-8601 timestamp")
+    end
+  end
+
+  defp put_validation_error(errors, field, message),
+    do: Map.update(errors, field, [message], &(&1 ++ [message]))
 
   defp maybe_put_from_string(acc, source, key, atom) do
     if Map.has_key?(source, key), do: Map.put(acc, atom, source[key]), else: acc

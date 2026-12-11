@@ -8,24 +8,17 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
       {:ok, result} ->
         Response.send_success(conn, :created, result)
 
+      {:error, {:validation_errors, fields}} ->
+        Response.send_validation_errors(conn, fields)
+
       {:error, {:invalid_sermon_upload, message}} ->
         Response.send_error(conn, :unprocessable_entity, "invalid_sermon_upload", message)
 
       {:error, :invalid_speaker} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "invalid_speaker",
-          "The selected speaker does not exist."
-        )
+        Response.send_validation_errors(conn, %{"metadata.speaker" => ["does not exist"]})
 
       {:error, :invalid_categories} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "invalid_categories",
-          "One or more selected categories do not exist."
-        )
+        Response.send_validation_errors(conn, %{"metadata.categories" => ["contains an unknown category UUID"]})
 
       {:error, reason} ->
         Response.send_error(
@@ -122,6 +115,9 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
       {:ok, result} ->
         Response.send_success(conn, :created, serialize_batch_result(result))
 
+      {:error, {:validation_errors, fields}} ->
+        Response.send_validation_errors(conn, fields)
+
       {:error, {:invalid_batch, message}} ->
         Response.send_error(conn, :unprocessable_entity, "invalid_batch", message)
 
@@ -129,20 +125,10 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
         Response.send_error(conn, :unprocessable_entity, "invalid_sermon_upload", message)
 
       {:error, :invalid_speaker} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "invalid_speaker",
-          "The selected speaker does not exist."
-        )
+        Response.send_validation_errors(conn, %{"metadata.speaker" => ["does not exist"]})
 
       {:error, :invalid_categories} ->
-        Response.send_error(
-          conn,
-          :unprocessable_entity,
-          "invalid_categories",
-          "One or more selected categories do not exist."
-        )
+        Response.send_validation_errors(conn, %{"metadata.categories" => ["contains an unknown category UUID"]})
 
       {:error, reason} ->
         Response.send_error(

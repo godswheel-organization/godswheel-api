@@ -39,6 +39,9 @@ defmodule GodsWheelWeb.Sermon.SermonController do
       {:ok, sermon} ->
         json(conn, SermonJSON.show(sermon, conn.assigns[:current_user]))
 
+      {:error, {:validation_errors, fields}} ->
+        Response.send_validation_errors(conn, fields)
+
       {:error, :not_found} ->
         Response.send_error(conn, :not_found, "sermon_not_found", "Sermon not found.")
 

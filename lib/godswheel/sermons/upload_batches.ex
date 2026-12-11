@@ -14,54 +14,49 @@ defmodule GodsWheel.Sermons.UploadBatches do
     metadata = attrs["metadata"]
     sermons = attrs["sermons"]
 
-    cond do
-      not is_list(sermons) or sermons == [] or length(sermons) > @max_batch_size ->
-        {:error, {:invalid_batch, "A batch must contain between 1 and 5 sermons."}}
+    fields =
+      %{}
+      |> validate_batch_shape(sermons)
+      |> merge_errors(validate_metadata(metadata))
+      |> merge_errors(validate_sermons(sermons))
 
-      not valid_batch_metadata?(metadata) ->
-        {:error,
-         {:invalid_batch,
-          "Batch metadata must contain a language, an existing speaker UUID, and at least one existing category UUID."}}
-
-      true ->
-        with :ok <- validate_sermons(sermons),
-             {:ok, scripture_validations} <- validate_scriptures(sermons),
-             do: create_batch(metadata, sermons, scripture_validations)
+    if map_size(fields) > 0 do
+      {:error, {:validation_errors, fields}}
+    else
+      with {:ok, scripture_validations} <- validate_scriptures(sermons),
+           do: create_batch(metadata, sermons, scripture_validations)
     end
   end
 
-  def create(_), do: {:error, {:invalid_batch, "Invalid batch payload."}}
+  def create(_), do: {:error, {:validation_errors, %{"payload" => ["must be an object"]}}}
 
   def create_single(attrs) when is_map(attrs) do
     metadata = attrs["metadata"]
     sermon = attrs["sermon"]
 
-    cond do
-      not valid_single_metadata?(metadata) ->
-        {:error,
-         {:invalid_sermon_upload,
-          "Metadata must contain a language, an existing speaker UUID, and at least one existing category UUID."}}
+    fields =
+      %{}
+      |> merge_errors(validate_metadata(metadata))
+      |> merge_errors(validate_sermon(sermon))
 
-      not is_map(sermon) or not valid_sermon?(sermon) ->
-        {:error,
-         {:invalid_sermon_upload,
-          "The sermon requires a title, description, an audio declaration with filename, content type, size and positive duration in seconds, at least one scripture reference, and valid publication details."}}
-
-      true ->
-        with {:ok, scripture_validation} <-
-               validate_references(Map.get(sermon, "scriptures", [])),
-             {:ok, upload} <- create_single_upload(metadata, sermon, scripture_validation) do
-          {:ok,
-           %{
-             upload_id: upload.id,
-             files: %{upload_id: upload.id},
-             scripture_validation: scripture_validation
-           }}
-        end
+    if map_size(fields) > 0 do
+      {:error, {:validation_errors, fields}}
+    else
+      with {:ok, scripture_validation} <-
+             validate_references(Map.get(sermon, "scriptures", [])),
+           {:ok, upload} <- create_single_upload(metadata, sermon, scripture_validation) do
+        {:ok,
+         %{
+           upload_id: upload.id,
+           files: %{upload_id: upload.id},
+           scripture_validation: scripture_validation
+         }}
+      end
     end
   end
 
-  def create_single(_), do: {:error, {:invalid_sermon_upload, "Invalid sermon upload payload."}}
+  def create_single(_),
+    do: {:error, {:validation_errors, %{"payload" => ["must be an object"]}}}
 
   def upload_single_file(upload_id, kind, %Plug.Upload{} = file)
       when kind in [:audio, :thumbnail] do
@@ -102,19 +97,271 @@ defmodule GodsWheel.Sermons.UploadBatches do
     end
   end
 
-  defp valid_single_metadata?(%{
-         "language" => language,
-         "speaker" => speaker_id,
-         "categories" => categories
-       })
-       when is_binary(language) and is_binary(speaker_id) and is_list(categories) and
-              categories != [] do
-    String.trim(language) != "" and String.length(language) <= 100 and valid_uuid?(speaker_id) and
-      Enum.all?(categories, &valid_uuid?/1) and
-      length(categories) == length(Enum.uniq(categories))
+  defp validate_metadata(metadata) when is_map(metadata) do
+    %{}
+    |> validate_required_string(metadata, "language", "metadata.language", 100)
+    |> validate_required_uuid(metadata, "speaker", "metadata.speaker")
+    |> validate_uuid_list(metadata, "categories", "metadata.categories")
   end
 
-  defp valid_single_metadata?(_), do: false
+  defp validate_metadata(nil) do
+    %{}
+    |> put_error("metadata.language", "is required")
+    |> put_error("metadata.speaker", "is required")
+    |> put_error("metadata.categories", "is required")
+  end
+
+  defp validate_metadata(_),
+    do: %{"metadata" => ["must be an object"]}
+
+  defp validate_batch_shape(fields, sermons) when is_list(sermons) do
+    cond do
+      sermons == [] -> put_error(fields, "sermons", "must contain at least one sermon")
+      length(sermons) > @max_batch_size ->
+        put_error(fields, "sermons", "must contain no more than #{@max_batch_size} sermons")
+      true -> fields
+    end
+  end
+
+  defp validate_batch_shape(fields, _),
+    do: put_error(fields, "sermons", "must be a non-empty list")
+
+  defp validate_sermons(sermons) when is_list(sermons) do
+    sermons
+    |> Enum.with_index()
+    |> Enum.reduce(%{}, fn {sermon, index}, errors ->
+      validate_sermon(sermon, "sermons[#{index}]")
+      |> merge_errors(errors)
+    end)
+  end
+
+  defp validate_sermons(_), do: %{}
+
+  defp validate_sermon(sermon, prefix \\ "sermon")
+  defp validate_sermon(sermon, prefix) when is_map(sermon) do
+    %{}
+    |> validate_required_string(sermon, "title", "#{prefix}.title", 200)
+    |> validate_required_string(sermon, "description", "#{prefix}.description", 1_000)
+    |> validate_optional_string(sermon, "source", "#{prefix}.source")
+    |> validate_scriptures_field(sermon, "#{prefix}.scriptures")
+    |> validate_audio_field(sermon, "#{prefix}.audio")
+    |> validate_thumbnail_field(sermon, "#{prefix}.thumbnail")
+    |> validate_publication_fields(sermon, prefix)
+  end
+
+  defp validate_sermon(_, prefix),
+    do: %{"#{prefix}" => ["must be an object"]}
+
+  defp validate_required_string(errors, attrs, key, field, max_length) do
+    case Map.fetch(attrs, key) do
+      :error -> put_error(errors, field, "is required")
+      {:ok, value} when not is_binary(value) -> put_error(errors, field, "must be a string")
+      {:ok, value} ->
+        cond do
+          String.trim(value) == "" -> put_error(errors, field, "can't be blank")
+          String.length(value) > max_length ->
+            put_error(errors, field, "must be at most #{max_length} characters")
+          true -> errors
+        end
+    end
+  end
+
+  defp validate_optional_string(errors, attrs, key, field) do
+    case Map.fetch(attrs, key) do
+      :error -> errors
+      {:ok, value} when is_binary(value) -> errors
+      {:ok, _} -> put_error(errors, field, "must be a string")
+    end
+  end
+
+  defp validate_required_uuid(errors, attrs, key, field) do
+    case Map.fetch(attrs, key) do
+      :error -> put_error(errors, field, "is required")
+      {:ok, value} ->
+        if valid_uuid?(value), do: errors, else: put_error(errors, field, "must be a valid UUID")
+    end
+  end
+
+  defp validate_uuid_list(errors, attrs, key, field) do
+    case Map.fetch(attrs, key) do
+      :error -> put_error(errors, field, "is required")
+      {:ok, values} when not is_list(values) -> put_error(errors, field, "must be a list of UUIDs")
+      {:ok, []} -> put_error(errors, field, "must contain at least one UUID")
+      {:ok, values} ->
+        cond do
+          not Enum.all?(values, &valid_uuid?/1) ->
+            put_error(errors, field, "must contain only valid UUIDs")
+          length(values) != length(Enum.uniq(values)) ->
+            put_error(errors, field, "must not contain duplicate UUIDs")
+          true -> errors
+        end
+    end
+  end
+
+  defp validate_scriptures_field(errors, attrs, field) do
+    case Map.fetch(attrs, "scriptures") do
+      :error -> put_error(errors, field, "is required")
+      {:ok, scriptures} when not is_list(scriptures) ->
+        put_error(errors, field, "must be a list")
+      {:ok, []} -> put_error(errors, field, "must contain at least one reference")
+      {:ok, scriptures} ->
+        scriptures
+        |> Enum.with_index()
+        |> Enum.reduce(errors, fn {reference, index}, acc ->
+          validate_scripture_payload(acc, reference, "#{field}[#{index}]")
+        end)
+    end
+  end
+
+  defp validate_scripture_payload(errors, reference, field) when is_map(reference) do
+    errors
+    |> validate_required_string(reference, "book", "#{field}.book", 100)
+    |> validate_positive_integer(reference, "chapter", "#{field}.chapter")
+    |> validate_positive_integer(reference, "start_verse", "#{field}.start_verse")
+    |> validate_positive_integer(reference, "end_verse", "#{field}.end_verse")
+  end
+
+  defp validate_scripture_payload(errors, _, field),
+    do: put_error(errors, field, "must be an object")
+
+  defp validate_positive_integer(errors, attrs, key, field) do
+    case Map.fetch(attrs, key) do
+      :error -> put_error(errors, field, "is required")
+      {:ok, value} when is_integer(value) and value > 0 -> errors
+      {:ok, _} -> put_error(errors, field, "must be a positive integer")
+    end
+  end
+
+  defp validate_audio_field(errors, attrs, field) do
+    case Map.fetch(attrs, "audio") do
+      :error -> put_error(errors, field, "is required")
+      {:ok, audio} when is_map(audio) ->
+        errors
+        |> validate_required_string(audio, "filename", "#{field}.filename", 255)
+        |> validate_required_string(audio, "content_type", "#{field}.content_type", 100)
+        |> validate_positive_bounded_integer(audio, "size", "#{field}.size", @max_audio_size)
+        |> validate_positive_integer(audio, "duration", "#{field}.duration")
+        |> validate_audio_declaration(audio, field)
+      {:ok, _} -> put_error(errors, field, "must be an object")
+    end
+  end
+
+  defp validate_audio_declaration(errors, audio, field) do
+    filename = audio["filename"]
+    content_type = audio["content_type"]
+
+    if is_binary(filename) and is_binary(content_type) do
+      expected = Map.get(@audio_types, String.downcase(Path.extname(filename)))
+
+      cond do
+        is_nil(expected) -> put_error(errors, "#{field}.filename", "must have an MP3, M4A, or WAV extension")
+        expected != content_type ->
+          put_error(errors, "#{field}.content_type", "does not match the filename extension")
+        true -> errors
+      end
+    else
+      errors
+    end
+  end
+
+  defp validate_positive_bounded_integer(errors, attrs, key, field, max) do
+    case Map.fetch(attrs, key) do
+      :error -> put_error(errors, field, "is required")
+      {:ok, value} when is_integer(value) and value > 0 and value <= max -> errors
+      {:ok, value} when is_integer(value) and value > max ->
+        put_error(errors, field, "must not exceed #{max} bytes")
+      {:ok, _} -> put_error(errors, field, "must be a positive integer")
+    end
+  end
+
+  defp validate_thumbnail_field(errors, attrs, field) do
+    case Map.get(attrs, "thumbnail") do
+      nil -> errors
+      thumbnail when is_map(thumbnail) ->
+        errors
+        |> validate_required_string(thumbnail, "filename", "#{field}.filename", 255)
+        |> validate_required_string(thumbnail, "content_type", "#{field}.content_type", 100)
+        |> validate_positive_bounded_integer(thumbnail, "size", "#{field}.size", @max_thumbnail_size)
+        |> validate_thumbnail_declaration(thumbnail, field)
+      _ -> put_error(errors, field, "must be an object when supplied")
+    end
+  end
+
+  defp validate_thumbnail_declaration(errors, thumbnail, field) do
+    filename = thumbnail["filename"]
+    content_type = thumbnail["content_type"]
+
+    if is_binary(filename) and is_binary(content_type) do
+      extension = String.downcase(Path.extname(filename))
+
+      cond do
+        extension not in [".jpg", ".jpeg", ".png", ".webp"] ->
+          put_error(errors, "#{field}.filename", "must have a JPEG, PNG, or WebP extension")
+        content_type not in @image_types ->
+          put_error(errors, "#{field}.content_type", "must be image/jpeg, image/png, or image/webp")
+        true -> errors
+      end
+    else
+      errors
+    end
+  end
+
+  defp validate_publication_fields(errors, attrs, prefix) do
+    case Map.fetch(attrs, "publication") do
+      :error -> put_error(errors, "#{prefix}.publication", "is required")
+      {:ok, publication} when publication in ["draft", "published"] -> errors
+      {:ok, "scheduled"} ->
+        date = attrs["scheduled_date"]
+        time = attrs["scheduled_time"]
+
+        errors
+        |> validate_scheduled_date(date, "#{prefix}.scheduled_date")
+        |> validate_scheduled_time(time, "#{prefix}.scheduled_time")
+        |> validate_scheduled_future(date, time, prefix)
+      {:ok, _} ->
+        put_error(errors, "#{prefix}.publication", "must be draft, published, or scheduled")
+    end
+  end
+
+  defp validate_scheduled_date(errors, date, field) when is_binary(date) do
+    case Date.from_iso8601(date) do
+      {:ok, _parsed_date} -> errors
+      _ -> put_error(errors, field, "must be a valid ISO-8601 date")
+    end
+  end
+
+  defp validate_scheduled_date(errors, _, field),
+    do: put_error(errors, field, "is required and must be an ISO-8601 date")
+
+  defp validate_scheduled_time(errors, time, field) when is_binary(time) do
+    case parse_scheduled_time(time) do
+      {:ok, _} -> errors
+      _ -> put_error(errors, field, "must use the format hh:mm AM/PM")
+    end
+  end
+
+  defp validate_scheduled_time(errors, _, field),
+    do: put_error(errors, field, "is required and must use the format hh:mm AM/PM")
+
+  defp validate_scheduled_future(errors, date, time, prefix)
+       when is_binary(date) and is_binary(time) do
+    with {:ok, parsed_date} <- Date.from_iso8601(date),
+         {:ok, parsed_time} <- parse_scheduled_time(time),
+         {:ok, datetime} <- DateTime.new(parsed_date, parsed_time, "Etc/UTC") do
+      if DateTime.compare(datetime, DateTime.utc_now()) == :gt,
+        do: errors,
+        else: put_error(errors, "#{prefix}.scheduled_time", "must describe a future date and time")
+    else
+      _ -> errors
+    end
+  end
+
+  defp validate_scheduled_future(errors, _date, _time, _prefix), do: errors
+
+  defp put_error(errors, field, message),
+    do: Map.update(errors, field, [message], &(&1 ++ [message]))
+
+  defp merge_errors(left, right), do: Map.merge(left, right, fn _key, a, b -> a ++ b end)
 
   defp create_single_upload(batch_metadata, item, scripture_validation) do
     Repo.transaction(fn ->
@@ -208,74 +455,6 @@ defmodule GodsWheel.Sermons.UploadBatches do
     end
   end
 
-  defp valid_batch_metadata?(%{
-         "language" => language,
-         "speaker" => speaker_id,
-         "categories" => categories
-       })
-       when is_binary(language) and is_binary(speaker_id) and is_list(categories) and
-              categories != [] do
-    String.trim(language) != "" and String.length(language) <= 100 and
-      valid_uuid?(speaker_id) and Enum.all?(categories, &valid_uuid?/1) and
-      length(categories) == length(Enum.uniq(categories))
-  end
-
-  defp valid_batch_metadata?(_), do: false
-
-  defp validate_sermons(sermons) do
-    Enum.reduce_while(sermons, :ok, fn item, :ok ->
-      valid = is_map(item) and valid_sermon?(item)
-
-      if valid,
-        do: {:cont, :ok},
-        else:
-          {:halt,
-           {:error,
-            {:invalid_sermon_upload,
-             "Each sermon requires a title, description, an audio declaration with filename, content type, size and positive duration in seconds, at least one scripture reference, and valid publication details."}}}
-    end)
-  end
-
-  defp valid_sermon?(item) do
-    title = item["title"]
-    description = item["description"]
-    scriptures = item["scriptures"]
-
-    is_binary(title) and String.trim(title) != "" and String.length(title) <= 200 and
-      is_binary(description) and String.trim(description) != "" and
-      String.length(description) <= 1_000 and
-      (is_nil(item["source"]) or is_binary(item["source"])) and
-      is_list(scriptures) and scriptures != [] and
-      Enum.all?(scriptures, &valid_scripture_payload?/1) and
-      valid_audio?(item["audio"]) and valid_thumbnail?(item["thumbnail"]) and
-      valid_publication?(item)
-  end
-
-  defp valid_publication?(%{"publication" => publication})
-       when publication in ["draft", "published"], do: true
-
-  defp valid_publication?(%{
-         "publication" => "scheduled",
-         "scheduled_date" => date,
-         "scheduled_time" => time
-       })
-       when is_binary(date) and is_binary(time) do
-    case scheduled_datetime(date, time) do
-      {:ok, datetime} -> DateTime.compare(datetime, DateTime.utc_now()) == :gt
-      _ -> false
-    end
-  end
-
-  defp valid_publication?(_), do: false
-
-  defp scheduled_datetime(date, time) do
-    with {:ok, parsed_date} <- Date.from_iso8601(date),
-         {:ok, parsed_time} <- parse_scheduled_time(time),
-         {:ok, datetime} <- DateTime.new(parsed_date, parsed_time, "Etc/UTC") do
-      {:ok, datetime}
-    end
-  end
-
   defp parse_scheduled_time(value) do
     case Regex.run(~r/^(0[1-9]|1[0-2]):([0-5][0-9])\s(AM|PM)$/i, String.trim(value)) do
       [_, hour, minute, period] ->
@@ -288,61 +467,17 @@ defmodule GodsWheel.Sermons.UploadBatches do
     end
   end
 
-  # Validate only the payload shape needed to persist a reference. Whether
-  # the book, chapter, or verse actually exists is advisory and handled by the
-  # Bible API validator.
-  defp valid_scripture_payload?(%{
-         "book" => book,
-         "chapter" => chapter,
-         "start_verse" => start_verse,
-         "end_verse" => end_verse
-       }) do
-    is_binary(book) and String.trim(book) != "" and is_integer(chapter) and chapter > 0 and
-      is_integer(start_verse) and start_verse > 0 and is_integer(end_verse) and end_verse > 0
-  end
-
-  defp valid_scripture_payload?(_), do: false
-
-  defp valid_audio?(%{
-         "filename" => filename,
-         "content_type" => type,
-         "size" => size,
-         "duration" => duration
-       })
-       when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and
-              size <= @max_audio_size and is_integer(duration) and duration > 0 do
-    String.trim(filename) != "" and
-      Map.get(@audio_types, String.downcase(Path.extname(filename))) == type and
-      type in Map.values(@audio_types)
-  end
-
-  defp valid_audio?(_), do: false
-
-  defp valid_thumbnail?(nil), do: true
-
-  defp valid_thumbnail?(%{"filename" => filename, "content_type" => type, "size" => size})
-       when is_binary(filename) and is_binary(type) and is_integer(size) and size > 0 and
-              size <= @max_thumbnail_size do
-    String.downcase(Path.extname(filename)) in [".jpg", ".jpeg", ".png", ".webp"] and
-      type in @image_types
-  end
-
-  defp valid_thumbnail?(_), do: false
-
   defp valid_uuid?(value) when is_binary(value), do: match?({:ok, _}, Ecto.UUID.cast(value))
   defp valid_uuid?(_), do: false
 
   defp validate_scriptures(sermons) do
-    Enum.reduce_while(sermons, {:ok, []}, fn item, {:ok, validations} ->
-      case validate_references(Map.get(item, "scriptures", [])) do
-        {:ok, result} -> {:cont, {:ok, [result | validations]}}
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-    |> case do
-      {:ok, validations} -> {:ok, Enum.reverse(validations)}
-      error -> error
-    end
+    validations =
+      Enum.map(sermons, fn item ->
+        {:ok, result} = validate_references(Map.get(item, "scriptures", []))
+        result
+      end)
+
+    {:ok, validations}
   end
 
   defp create_batch(batch_metadata, sermons, scripture_validations) do
