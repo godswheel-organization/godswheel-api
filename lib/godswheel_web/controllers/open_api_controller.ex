@@ -607,7 +607,7 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Admin"],
             summary: "Initialize a standalone sermon upload",
             description:
-              "Initializes one sermon upload without creating an upload batch. Speaker and categories must be supplied as existing UUIDs; catalogue records are created separately. Each sermon requires a non-empty description and at least one scripture reference. Scripture validation is advisory: the upload is initialized even when a reference is invalid or the Bible API is unavailable. The response reports each reference as verified, invalid, or unverified. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
+              "Initializes one sermon upload without creating an upload batch. Language and speaker are shared metadata; categories are supplied on the sermon itself as one or more existing UUIDs. Catalogue records are created separately. The sermon requires a non-empty description, at least one category, and at least one scripture reference. Scripture validation is advisory: the upload is initialized even when a reference is invalid or the Bible API is unavailable. The response reports each reference as verified, invalid, or unverified. Source is optional. Audio is required; thumbnail is optional. Publication is per sermon. Scheduled date and time are interpreted as UTC.",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
@@ -616,13 +616,13 @@ defmodule GodsWheelWeb.OpenApiController do
                   example: %{
                     metadata: %{
                       language: "English",
-                      speaker: "11111111-1111-4111-8111-111111111111",
-                      categories: ["22222222-2222-4222-8222-222222222222"]
+                      speaker: "11111111-1111-4111-8111-111111111111"
                     },
                     sermon: %{
                       title: "Walking by Faith",
                       description: "A teaching on trusting God through uncertainty.",
                       source: "Sunday Service",
+                      categories: ["22222222-2222-4222-8222-222222222222"],
                       audio: %{
                         filename: "walking-by-faith.mp3",
                         content_type: "audio/mpeg",
@@ -631,6 +631,57 @@ defmodule GodsWheelWeb.OpenApiController do
                       },
                       scriptures: [%{book: "Hebrews", chapter: 11, start_verse: 1, end_verse: 1}],
                       publication: "draft"
+                    }
+                  },
+                  schema: %{
+                    type: "object",
+                    required: ["metadata", "sermon"],
+                    properties: %{
+                      metadata: %{
+                      type: "object",
+                      required: ["language", "speaker"],
+                      properties: %{
+                        language: %{type: "string", minLength: 1},
+                        speaker: %{
+                          type: "string",
+                          format: "uuid",
+                          description: "ID of an existing speaker."
+                        }
+                      }
+                    },
+                      sermon: %{
+                        type: "object",
+                        required: [
+                          "title",
+                          "description",
+                          "categories",
+                          "audio",
+                          "scriptures",
+                          "publication"
+                        ],
+                        properties: %{
+                          title: %{type: "string", maxLength: 200},
+                          description: %{type: "string", minLength: 1, maxLength: 1000},
+                          source: %{type: "string"},
+                          categories: %{
+                            type: "array",
+                            minItems: 1,
+                            uniqueItems: true,
+                            description:
+                              "One or more existing category UUIDs assigned to this sermon.",
+                            items: %{type: "string", format: "uuid"}
+                          },
+                          audio: %{type: "object"},
+                          thumbnail: %{type: "object"},
+                          scriptures: %{type: "array", minItems: 1},
+                          publication: %{
+                            type: "string",
+                            enum: ["draft", "scheduled", "published"]
+                          },
+                          scheduled_date: %{type: "string", format: "date"},
+                          scheduled_time: %{type: "string"}
+                        }
+                      }
                     }
                   }
                 }
@@ -716,7 +767,7 @@ defmodule GodsWheelWeb.OpenApiController do
               },
               "422" =>
                 response(
-                  "Validation errors identify only the missing or invalid fields in details.fields. Standalone sermon and shared metadata fields are reported independently.",
+                  "Validation errors identify only the missing or invalid fields in details.fields. Categories are validated at sermon.categories; language and speaker are shared metadata.",
                   "ErrorResponse"
                 ),
               "503" => response("Object storage or another upload dependency is unavailable.", "ErrorResponse")
@@ -767,30 +818,27 @@ defmodule GodsWheelWeb.OpenApiController do
             tags: ["Admin"],
             summary: "Initialize sermon upload batch",
             description:
-              "Creates 1–5 pending sermon uploads. Language, an existing speaker UUID, and one or more existing category UUIDs are supplied once in batch metadata and shared by every sermon. Speaker and category creation are separate catalogue operations; inline creation is not supported. Each sermon requires its own title, non-empty description, at least one scripture reference, audio declaration, and publication status. Scripture validation is advisory and does not block initialization: each reference is reported as verified, invalid, or unverified. Source is optional and supplied independently per sermon. For scheduled sermons, scheduled_date and scheduled_time are interpreted as UTC and must describe a future time. Send each actual audio file and optional thumbnail as multipart/form-data to its upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file).",
+              "Creates 1–5 pending sermon uploads. Language and an existing speaker UUID are supplied once in shared metadata. Each sermon supplies its own one or more existing category UUIDs; categories are not shared across the batch. Speaker and category creation are separate catalogue operations; inline creation is not supported. Each sermon requires its own title, non-empty description, at least one category, at least one scripture reference, audio declaration, and publication status. Scripture validation is advisory and does not block initialization: each reference is reported as verified, invalid, or unverified. Source is optional and supplied independently per sermon. For scheduled sermons, scheduled_date and scheduled_time are interpreted as UTC and must describe a future time. Send each actual audio file and optional thumbnail as multipart/form-data to its upload endpoint, then finalize the batch. Audio formats: MP3, M4A and WAV (maximum 150 MB / 157,286,400 bytes per file). Thumbnail formats: JPEG, PNG and WebP (maximum 5 MB / 5,242,880 bytes per file).",
             security: [%{BearerAuth: []}],
             requestBody: %{
               required: true,
               content: %{
                 "application/json" => %{
                   examples: %{
-                    shared_metadata_per_sermon_publication: %{
+                    per_sermon_categories_and_publication: %{
                       summary:
-                        "One shared speaker and category set, with independent publication status per sermon.",
+                        "One shared speaker, with independent categories and publication status per sermon.",
                       value: %{
                         metadata: %{
                           language: "English",
-                          speaker: "11111111-1111-4111-8111-111111111111",
-                          categories: [
-                            "22222222-2222-4222-8222-222222222222",
-                            "33333333-3333-4333-8333-333333333333"
-                          ]
+                          speaker: "11111111-1111-4111-8111-111111111111"
                         },
                         sermons: [
                           %{
                             title: "Walking by Faith",
                             description: "A teaching on trusting God through uncertainty.",
                             source: "Sunday Service",
+                            categories: ["22222222-2222-4222-8222-222222222222"],
                             audio: %{
                               filename: "walking-by-faith.mp3",
                               content_type: "audio/mpeg",
@@ -805,6 +853,7 @@ defmodule GodsWheelWeb.OpenApiController do
                           %{
                             title: "Love",
                             description: "A sermon about the biblical meaning of love.",
+                            categories: ["33333333-3333-4333-8333-333333333333"],
                             audio: %{
                               filename: "love.mp3",
                               content_type: "audio/mpeg",
@@ -821,6 +870,7 @@ defmodule GodsWheelWeb.OpenApiController do
                           %{
                             title: "Grace Abounds",
                             description: "An exploration of God's abundant grace.",
+                            categories: ["22222222-2222-4222-8222-222222222222"],
                             audio: %{
                               filename: "grace.mp3",
                               content_type: "audio/mpeg",
@@ -842,7 +892,7 @@ defmodule GodsWheelWeb.OpenApiController do
                     properties: %{
                       metadata: %{
                         type: "object",
-                        required: ["language", "speaker", "categories"],
+                        required: ["language", "speaker"],
                         properties: %{
                           language: %{type: "string", minLength: 1},
                           speaker: %{
@@ -850,17 +900,6 @@ defmodule GodsWheelWeb.OpenApiController do
                             format: "uuid",
                             description: "ID of an existing speaker. Create speakers separately."
                           },
-                          categories: %{
-                            type: "array",
-                            minItems: 1,
-                            uniqueItems: true,
-                            items: %{
-                              type: "string",
-                              format: "uuid",
-                              description:
-                                "ID of an existing category. Create categories separately."
-                            }
-                          }
                         }
                       },
                       sermons: %{
@@ -869,7 +908,14 @@ defmodule GodsWheelWeb.OpenApiController do
                         maxItems: 5,
                         items: %{
                           type: "object",
-                          required: ["title", "description", "audio", "scriptures", "publication"],
+                          required: [
+                            "title",
+                            "description",
+                            "categories",
+                            "audio",
+                            "scriptures",
+                            "publication"
+                          ],
                           properties: %{
                             title: %{type: "string", maxLength: 200},
                             description: %{
@@ -881,6 +927,18 @@ defmodule GodsWheelWeb.OpenApiController do
                             source: %{
                               type: "string",
                               description: "Optional source or origin of this sermon."
+                            },
+                            categories: %{
+                              type: "array",
+                              minItems: 1,
+                              uniqueItems: true,
+                              description:
+                                "One or more existing category UUIDs assigned only to this sermon.",
+                              items: %{
+                                type: "string",
+                                format: "uuid",
+                                description: "Create categories separately."
+                              }
                             },
                             scriptures: %{
                               type: "array",
@@ -1009,7 +1067,7 @@ defmodule GodsWheelWeb.OpenApiController do
               },
               "422" =>
                 response(
-                  "Validation errors identify only the missing or invalid fields in details.fields. Batch sermon errors use paths such as sermons[0].title; shared metadata errors use paths such as metadata.language.",
+                  "Validation errors identify only the missing or invalid fields in details.fields. Batch sermon errors use paths such as sermons[0].title and sermons[0].categories; shared metadata errors use paths such as metadata.language.",
                   "ErrorResponse"
                 ),
               "503" => response("Object storage or another upload dependency is unavailable.", "ErrorResponse")

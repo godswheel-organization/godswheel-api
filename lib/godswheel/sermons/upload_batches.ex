@@ -101,14 +101,12 @@ defmodule GodsWheel.Sermons.UploadBatches do
     %{}
     |> validate_required_string(metadata, "language", "metadata.language", 100)
     |> validate_required_uuid(metadata, "speaker", "metadata.speaker")
-    |> validate_uuid_list(metadata, "categories", "metadata.categories")
   end
 
   defp validate_metadata(nil) do
     %{}
     |> put_error("metadata.language", "is required")
     |> put_error("metadata.speaker", "is required")
-    |> put_error("metadata.categories", "is required")
   end
 
   defp validate_metadata(_),
@@ -143,6 +141,7 @@ defmodule GodsWheel.Sermons.UploadBatches do
     |> validate_required_string(sermon, "title", "#{prefix}.title", 200)
     |> validate_required_string(sermon, "description", "#{prefix}.description", 1_000)
     |> validate_optional_string(sermon, "source", "#{prefix}.source")
+    |> validate_uuid_list(sermon, "categories", "#{prefix}.categories")
     |> validate_scriptures_field(sermon, "#{prefix}.scriptures")
     |> validate_audio_field(sermon, "#{prefix}.audio")
     |> validate_thumbnail_field(sermon, "#{prefix}.thumbnail")
@@ -367,9 +366,11 @@ defmodule GodsWheel.Sermons.UploadBatches do
     Repo.transaction(fn ->
       speaker = Repo.get(Speaker, batch_metadata["speaker"])
       if is_nil(speaker), do: Repo.rollback(:invalid_speaker)
-      category_ids = batch_metadata["categories"]
+      category_ids = item["categories"]
       categories = Repo.all(from category in Category, where: category.id in ^category_ids)
-      if length(categories) != length(category_ids), do: Repo.rollback(:invalid_categories)
+      if length(categories) != length(category_ids) do
+        Repo.rollback({:invalid_categories, "sermon.categories"})
+      end
 
       audio = item["audio"]
       id = Ecto.UUID.generate()
@@ -485,10 +486,6 @@ defmodule GodsWheel.Sermons.UploadBatches do
       speaker = Repo.get(Speaker, batch_metadata["speaker"])
       if is_nil(speaker), do: Repo.rollback(:invalid_speaker)
 
-      category_ids = batch_metadata["categories"]
-      categories = Repo.all(from category in Category, where: category.id in ^category_ids)
-      if length(categories) != length(category_ids), do: Repo.rollback(:invalid_categories)
-
       batch =
         Repo.insert!(
           SermonUploadBatch.changeset(%SermonUploadBatch{}, %{total_count: length(sermons)})
@@ -496,7 +493,15 @@ defmodule GodsWheel.Sermons.UploadBatches do
 
       uploads =
         Enum.zip(sermons, scripture_validations)
-        |> Enum.map(fn {item, scripture_validation} ->
+        |> Enum.with_index()
+        |> Enum.map(fn {{item, scripture_validation}, index} ->
+          category_ids = item["categories"]
+          categories = Repo.all(from category in Category, where: category.id in ^category_ids)
+
+          if length(categories) != length(category_ids) do
+            Repo.rollback({:invalid_categories, "sermons[#{index}].categories"})
+          end
+
           case create_upload(batch, batch_metadata, speaker, categories, item, scripture_validation) do
             {:ok, upload, files} -> %{upload_id: upload.id, upload: upload, files: files}
             {:error, reason} -> Repo.rollback(reason)

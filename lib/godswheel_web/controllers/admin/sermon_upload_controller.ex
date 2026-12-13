@@ -17,8 +17,8 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
       {:error, :invalid_speaker} ->
         Response.send_validation_errors(conn, %{"metadata.speaker" => ["does not exist"]})
 
-      {:error, :invalid_categories} ->
-        Response.send_validation_errors(conn, %{"metadata.categories" => ["contains an unknown category UUID"]})
+      {:error, {:invalid_categories, field}} ->
+        Response.send_validation_errors(conn, %{field => ["contains an unknown category UUID"]})
 
       {:error, reason} ->
         Response.send_error(
@@ -127,8 +127,8 @@ defmodule GodsWheelWeb.Admin.SermonUploadController do
       {:error, :invalid_speaker} ->
         Response.send_validation_errors(conn, %{"metadata.speaker" => ["does not exist"]})
 
-      {:error, :invalid_categories} ->
-        Response.send_validation_errors(conn, %{"metadata.categories" => ["contains an unknown category UUID"]})
+      {:error, {:invalid_categories, field}} ->
+        Response.send_validation_errors(conn, %{field => ["contains an unknown category UUID"]})
 
       {:error, reason} ->
         Response.send_error(
