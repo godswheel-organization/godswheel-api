@@ -15,11 +15,22 @@ defmodule GodsWheelWeb.Plugs.DashboardAuth do
   def call(conn, _opts) do
     case Application.fetch_env(:godswheel, :dashboard_auth) do
       {:ok, credentials} ->
-        Plug.BasicAuth.basic_auth(
-          conn,
-          username: credentials[:username],
-          password: credentials[:password]
-        )
+        authenticated_conn =
+          Plug.BasicAuth.basic_auth(
+            conn,
+            username: credentials[:username],
+            password: credentials[:password]
+          )
+
+        if authenticated_conn.status == 401 and authenticated_conn.halted do
+          :telemetry.execute(
+            [:godswheel, :dashboard, :authentication, :failure],
+            %{},
+            %{source: :dashboard_auth}
+          )
+        end
+
+        authenticated_conn
 
       :error ->
         conn

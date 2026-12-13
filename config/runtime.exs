@@ -75,6 +75,69 @@ if config_env() in [:prod, :staging] do
     username: dashboard_username,
     password: dashboard_password
 
+  slack_webhook_url =
+    System.get_env("NATURE_WHISTLE_SLACK_WEBHOOK_URL") ||
+      raise "environment variable NATURE_WHISTLE_SLACK_WEBHOOK_URL is missing"
+
+  config :nature_whistle,
+    notifiers_config: [
+      %{name: :console, service: :console, config: %{}},
+      %{
+        name: :slack_primary,
+        service: :slack,
+        config: %{webhook_url: slack_webhook_url}
+      }
+    ],
+    default_notifiers: [:console, :slack_primary],
+    packs: [
+      {:beam,
+       thresholds: [
+         memory: 536_870_912,
+         process_memory: false,
+         ets_memory: false,
+         binary_memory: false,
+         process_count: 10_000,
+         atom_count: 500_000,
+         port_count: 1_000,
+         run_queue: 2
+       ]},
+      {:ecto,
+       repo: GodsWheel.Repo,
+       thresholds: [
+         slow_query: 1_000,
+         slow_queue: 150,
+         slow_db_execution: 500,
+         slow_decode: 150,
+         slow_encode: 150
+       ]},
+      {:oban,
+       thresholds: [
+         slow_job: 10_000,
+         slow_queue: 2_000
+       ],
+       failure_detection: [
+         failures: 5,
+         within_ms: 300_000
+       ]}
+    ],
+    alerts: [
+      %{
+        id: :repeated_dashboard_auth_failures,
+        event: [:godswheel, :dashboard, :authentication, :failure],
+        condition:
+          {:aggregate,
+           [
+             key: fn _metadata -> :dashboard end,
+             failures: 5,
+             within_ms: 60_000
+           ]},
+        alert_message:
+          "🚨 Repeated failed authentication attempts detected on the Godswheel LiveDashboard (%{value} failures within 60 seconds).",
+        calm_message: "✅ Repeated dashboard authentication failures have subsided.",
+        notifiers: [:console, :slack_primary]
+      }
+    ]
+
   jwt_secret =
     System.get_env("JWT_SECRET") ||
       raise "environment variable JWT_SECRET is missing. Generate one with: mix phx.gen.secret"

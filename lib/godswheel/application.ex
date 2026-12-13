@@ -11,6 +11,7 @@ defmodule GodsWheel.Application do
       GodsWheelWeb.Telemetry,
       GodsWheel.Repo,
       {Oban, Application.fetch_env!(:godswheel, Oban)},
+      {NatureWhistle.Supervisor, []},
       GodsWheel.Accounts.CleanupExpiredRecords,
       GodsWheel.Sermons.ProgressBuffer,
       GodsWheel.Sermons.PlaybackAnalyticsBuffer,
