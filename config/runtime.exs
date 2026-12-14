@@ -17,6 +17,22 @@ import Config
 # Alternatively, you can use `mix phx.gen.release` to generate a `bin/server`
 # script that automatically sets the env var above.
 
+redis_url =
+  System.get_env("REDIS_URL") ||
+    if config_env() in [:prod, :staging] do
+      raise "environment variable REDIS_URL is missing"
+    else
+      "redis://localhost:6379"
+    end
+
+redis_uri = URI.parse(redis_url)
+
+if redis_uri.scheme not in ["redis", "rediss"] or is_nil(redis_uri.host) do
+  raise ArgumentError, "REDIS_URL must be a valid redis:// or rediss:// URL"
+end
+
+config :godswheel, redis_url: redis_url
+
 frontend_url = System.get_env("FRONTEND_URL", "http://localhost:3000")
 
 password_reset_token_ttl_seconds =
@@ -306,16 +322,8 @@ if playback_analytics_flush_interval_ms <= 0 do
   raise ArgumentError, "SERMON_PLAYBACK_ANALYTICS_FLUSH_INTERVAL_MS must be greater than zero"
 end
 
-playback_analytics_journal_path =
-  System.get_env(
-    "SERMON_PLAYBACK_ANALYTICS_JOURNAL_PATH",
-    "data/playback_analytics.journal"
-  )
-  |> Path.expand()
-
 config :godswheel,
-  sermon_playback_analytics_flush_interval_ms: playback_analytics_flush_interval_ms,
-  sermon_playback_analytics_journal_path: playback_analytics_journal_path
+  sermon_playback_analytics_flush_interval_ms: playback_analytics_flush_interval_ms
 
 config :godswheel, :tigris,
   bucket: System.get_env("TIGRIS_BUCKET"),

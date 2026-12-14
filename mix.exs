@@ -48,6 +48,7 @@ defmodule GodsWheel.MixProject do
       {:gen_smtp, "~> 1.2"},
       {:bcrypt_elixir, "~> 3.2"},
       {:req, "~> 0.5"},
+      {:redix, "~> 1.5"},
       {:oban, "~> 2.19"},
       {:ex_aws, "~> 2.5"},
       {:ex_aws_s3, "~> 2.5"},

@@ -1,309 +1,167 @@
 defmodule GodsWheel.Sermons.PlaybackAnalyticsBuffer do
   use GenServer
-
   require Logger
 
   alias GodsWheel.Admin.Dashboard
+  alias GodsWheel.Redis
 
   @default_flush_interval_ms 60_000
-  @default_journal_path "data/playback_analytics.journal"
-
-  def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  @key_prefix "godswheel:playback_analytics:"
+  @claim_script """
+  if redis.call('SET', KEYS[2], ARGV[1], 'NX', 'PX', ARGV[2]) then
+    if redis.call('EXISTS', KEYS[1]) == 1 then
+      redis.call('RENAME', KEYS[1], KEYS[3])
+      return 1
+    end
+    redis.call('DEL', KEYS[2])
   end
+  return 0
+  """
+  @release_script """
+  if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+  end
+  return 0
+  """
+  @restore_script """
+  local values = redis.call('LRANGE', KEYS[1], 0, -1)
+  for i = 1, #values do redis.call('RPUSH', KEYS[2], values[i]) end
+  redis.call('DEL', KEYS[1])
+  if redis.call('GET', KEYS[3]) == ARGV[1] then redis.call('DEL', KEYS[3]) end
+  return #values
+  """
+
+  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   def put(user_id, sermon_id, intervals) do
-    GenServer.call(__MODULE__, {:put, user_id, sermon_id, intervals})
+    with {:ok, sermon_id} <- cast_uuid(sermon_id),
+         {:ok, intervals} <- validate_intervals(intervals) do
+      if intervals == [] do
+        {:ok, :buffered}
+      else
+        key = session_key(user_id, sermon_id)
+        commands = Enum.map(intervals, fn interval -> ["RPUSH", key, Jason.encode!(interval)] end)
+        case Redis.pipeline(commands) do
+          {:ok, _} -> {:ok, :buffered}
+          {:error, reason} -> {:error, {:redis_unavailable, reason}}
+        end
+      end
+    else
+      _ -> {:error, :invalid_playback_session}
+    end
   end
 
   def flush_session(user_id, sermon_id) do
-    GenServer.call(__MODULE__, {:flush_session, user_id, sermon_id}, :infinity)
+    with {:ok, sermon_id} <- cast_uuid(sermon_id) do
+      flush_key(user_id, sermon_id)
+    else
+      _ -> {:error, :invalid_playback_session}
+    end
   end
 
   @impl true
   def init(opts) do
-    interval =
-      Keyword.get(
-        opts,
-        :flush_interval_ms,
-        Application.get_env(
-          :godswheel,
-          :sermon_playback_analytics_flush_interval_ms,
-          @default_flush_interval_ms
-        )
-      )
-
-    journal_path =
-      Keyword.get(
-        opts,
-        :journal_path,
-        Application.get_env(
-          :godswheel,
-          :sermon_playback_analytics_journal_path,
-          @default_journal_path
-        )
-      )
-
-    with :ok <- ensure_journal_directory(journal_path),
-         {:ok, buffer} <- read_journal(journal_path) do
-      schedule_flush(interval)
-
-      {:ok,
-       %{
-         buffer: buffer,
-         flush_interval_ms: interval,
-         journal_path: journal_path
-       }}
-    else
-      {:error, reason} ->
-        Logger.error("Could not initialize playback analytics journal: #{inspect(reason)}")
-        {:stop, {:journal_initialization_failed, reason}}
-    end
-  end
-
-  @impl true
-  def handle_call({:put, user_id, sermon_id, intervals}, _from, state) do
-    with {:ok, sermon_id} <- cast_uuid(sermon_id),
-         {:ok, intervals} <- validate_intervals(intervals) do
-      key = {user_id, sermon_id}
-
-      buffer =
-        Map.update(
-          state.buffer,
-          key,
-          %{user_id: user_id, sermon_id: sermon_id, intervals: intervals},
-          fn entry ->
-            %{entry | intervals: merge_intervals(entry.intervals ++ intervals)}
-          end
-        )
-
-      case persist_journal(state.journal_path, buffer) do
-        :ok ->
-          {:reply, {:ok, :buffered}, %{state | buffer: buffer}}
-
-        {:error, reason} ->
-          Logger.error("Could not persist playback analytics journal: #{inspect(reason)}")
-          {:reply, {:error, :journal_write_failed}, state}
-      end
-    else
-      _ -> {:reply, {:error, :invalid_playback_session}, state}
-    end
-  end
-
-  def handle_call({:flush_session, user_id, sermon_id}, _from, state) do
-    key = {user_id, sermon_id}
-    entry = Map.get(state.buffer, key)
-
-    case flush_entry(entry) do
-      {:ok, session} ->
-        buffer = Map.delete(state.buffer, key)
-
-        case persist_journal(state.journal_path, buffer) do
-          :ok ->
-            {:reply, {:ok, session}, %{state | buffer: buffer}}
-
-          {:error, reason} ->
-            Logger.error(
-              "Could not update playback analytics journal after flush: #{inspect(reason)}"
-            )
-
-            {:reply, {:error, :journal_write_failed}, state}
-        end
-
-      {:error, reason} ->
-        {:reply, {:error, reason}, state}
-    end
+    interval = Keyword.get(opts, :flush_interval_ms,
+      Application.get_env(:godswheel, :sermon_playback_analytics_flush_interval_ms, @default_flush_interval_ms))
+    schedule_flush(interval)
+    {:ok, %{flush_interval_ms: interval}}
   end
 
   @impl true
   def handle_info(:flush, state) do
-    state = flush_buffer(state)
+    flush_all()
     schedule_flush(state.flush_interval_ms)
     {:noreply, state}
   end
 
-  @impl true
-  def terminate(_reason, state) do
-    state = flush_buffer(state)
-    persist_journal(state.journal_path, state.buffer)
-    :ok
-  end
+  defp flush_all, do: scan_and_flush("0")
 
-  defp flush_buffer(%{buffer: buffer} = state) when map_size(buffer) == 0, do: state
+  defp scan_and_flush(cursor) do
+    case Redis.command(["SCAN", cursor, "MATCH", @key_prefix <> "*", "COUNT", "100"]) do
+      {:ok, [next_cursor, keys]} ->
+        keys
+        |> Enum.reject(&(String.contains?(&1, ":lock") or String.contains?(&1, ":processing:")))
+        |> Enum.each(fn key ->
+          case String.split(key, ":") do
+            ["godswheel", "playback_analytics", user_id, sermon_id] -> flush_key(user_id, sermon_id)
+            _ -> :ok
+          end
+        end)
 
-  defp flush_buffer(state) do
-    Enum.reduce(
-      Map.keys(state.buffer),
-      state,
-      fn key, acc ->
-        entry = Map.get(acc.buffer, key)
+        if next_cursor != "0", do: scan_and_flush(next_cursor)
 
-        case flush_entry(entry) do
-          {:ok, _session} ->
-            buffer = Map.delete(acc.buffer, key)
-
-            case persist_journal(acc.journal_path, buffer) do
-              :ok ->
-                %{acc | buffer: buffer}
-
-              {:error, reason} ->
-                Logger.error(
-                  "Could not update playback analytics journal after flushing #{inspect(key)}: #{inspect(reason)}"
-                )
-
-                acc
-            end
-
-          {:error, reason} ->
-            Logger.error("Failed to flush playback analytics #{inspect(key)}: #{inspect(reason)}")
-            acc
-        end
-      end
-    )
-  end
-
-  defp flush_entry(nil), do: {:ok, nil}
-
-  defp flush_entry(entry) do
-    case Dashboard.record_playback_session(entry.user_id, entry.sermon_id, entry.intervals) do
-      {:ok, session} -> {:ok, session}
-      {:error, reason} -> {:error, reason}
-    end
-  rescue
-    error -> {:error, error}
-  catch
-    kind, reason -> {:error, {kind, reason}}
-  end
-
-  defp ensure_journal_directory(path) do
-    directory = Path.dirname(path)
-
-    with :ok <- File.mkdir_p(directory),
-         :ok <- verify_directory_writable(directory) do
-      :ok
+      {:error, reason} -> Logger.error("Could not scan playback analytics in Redis: #{inspect(reason)}")
+      _ -> :ok
     end
   end
 
-  defp verify_directory_writable(directory) do
-    probe_path =
-      Path.join(
-        directory,
-        ".playback-analytics-write-check-#{System.unique_integer([:positive])}"
-      )
+  defp flush_key(user_id, sermon_id) do
+    key = session_key(user_id, sermon_id)
+    lock = key <> ":lock"
+    snapshot = key <> ":processing:" <> Ecto.UUID.generate()
+    token = Ecto.UUID.generate()
 
-    renamed_path = probe_path <> ".renamed"
+    case Redis.command(["EVAL", @claim_script, "3", key, lock, snapshot, token, "120000"]) do
+      {:ok, 1} -> process_snapshot(user_id, sermon_id, lock, snapshot, token)
+      {:ok, 0} -> {:error, :not_found}
+      {:error, reason} -> {:error, {:redis_unavailable, reason}}
+      other -> {:error, {:unexpected_redis_response, other}}
+    end
+  end
 
-    result =
-      with :ok <- File.write(probe_path, <<>>, [:exclusive]),
-           :ok <- File.rename(probe_path, renamed_path),
-           :ok <- File.rm(renamed_path) do
-        :ok
-      end
-
-    if result == :ok do
-      :ok
+  defp process_snapshot(user_id, sermon_id, lock, snapshot, token) do
+    result = with {:ok, encoded} when is_list(encoded) <- Redis.command(["LRANGE", snapshot, "0", "-1"]),
+                  intervals <- Enum.map(encoded, fn value -> {:ok, interval} = Jason.decode(value); interval end),
+                  {:ok, session} <- persist(user_id, sermon_id, merge_intervals(intervals)),
+                  {:ok, _} <- Redis.command(["DEL", snapshot]) do
+      {:ok, session}
     else
-      File.rm(probe_path)
-      File.rm(renamed_path)
-      {:error, {:journal_directory_not_writable, result}}
+      error ->
+        Logger.error("Failed to flush playback analytics for #{user_id}/#{sermon_id}: #{inspect(error)}")
+        Redis.command(["EVAL", @restore_script, "3", snapshot, session_key(user_id, sermon_id), lock, token])
+        {:error, error}
     end
-  end
 
-  defp read_journal(path) do
-    case File.chmod(path, 0o600) do
-      :ok -> read_journal_contents(path)
-      {:error, :enoent} -> {:ok, %{}}
-      {:error, reason} -> {:error, {:journal_file_permissions, reason}}
-    end
-  end
-
-  defp read_journal_contents(path) do
-    case File.read(path) do
-      {:ok, contents} ->
-        try do
-          case :erlang.binary_to_term(contents, [:safe]) do
-            buffer when is_map(buffer) -> {:ok, buffer}
-            _ -> {:error, :invalid_journal_format}
-          end
-        rescue
-          ArgumentError -> {:error, :invalid_journal_format}
-        end
-
-      {:error, :enoent} ->
-        {:ok, %{}}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp persist_journal(path, buffer) do
-    temporary_path = path <> ".tmp"
-    contents = :erlang.term_to_binary(buffer, [:compressed])
-
-    result =
-      case :file.open(String.to_charlist(temporary_path), [:write, :binary, :raw]) do
-        {:ok, file} ->
-          write_result =
-            with :ok <- File.chmod(temporary_path, 0o600),
-                 :ok <- :file.write(file, contents),
-                 :ok <- :file.sync(file) do
-              :ok
-            end
-
-          close_result = :file.close(file)
-
-          with :ok <- write_result,
-               :ok <- close_result,
-               :ok <- File.rename(temporary_path, path) do
-            :ok
-          end
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-
-    if result != :ok, do: File.rm(temporary_path)
+    Redis.command(["EVAL", @release_script, "1", lock, token])
     result
+  rescue
+    error ->
+      Redis.command(["EVAL", @restore_script, "3", snapshot, session_key(user_id, sermon_id), lock, token])
+      {:error, error}
   end
+
+  defp persist(_user_id, _sermon_id, []), do: {:ok, nil}
+  defp persist(user_id, sermon_id, intervals), do: Dashboard.record_playback_session(user_id, sermon_id, intervals)
+
+  defp session_key(user_id, sermon_id), do: @key_prefix <> user_id <> ":" <> sermon_id
 
   defp validate_intervals(intervals) when is_list(intervals) do
     Enum.reduce_while(intervals, {:ok, []}, fn
       [start_seconds, end_seconds], {:ok, acc}
-      when is_integer(start_seconds) and is_integer(end_seconds) and
-             start_seconds >= 0 and end_seconds > start_seconds ->
+      when is_integer(start_seconds) and is_integer(end_seconds) and start_seconds >= 0 and end_seconds > start_seconds ->
         {:cont, {:ok, [[start_seconds, end_seconds] | acc]}}
-
-      _, _ ->
-        {:halt, {:error, :invalid_playback_session}}
+      _, _ -> {:halt, {:error, :invalid_playback_session}}
     end)
     |> case do
-      {:ok, parsed} -> {:ok, merge_intervals(Enum.reverse(parsed))}
+      {:ok, parsed} -> {:ok, Enum.reverse(parsed)}
       error -> error
     end
   end
-
   defp validate_intervals(_), do: {:error, :invalid_playback_session}
 
   defp merge_intervals(intervals) do
     intervals
     |> Enum.sort_by(&hd/1)
     |> Enum.reduce([], fn
-      interval, [] ->
-        [interval]
-
-      [start_seconds, end_seconds], [[previous_start, previous_end] | rest]
-      when start_seconds <= previous_end ->
+      interval, [] -> [interval]
+      [start_seconds, end_seconds], [[previous_start, previous_end] | rest] when start_seconds <= previous_end ->
         [[previous_start, max(previous_end, end_seconds)] | rest]
-
-      interval, acc ->
-        [interval | acc]
+      interval, acc -> [interval | acc]
     end)
     |> Enum.reverse()
   end
 
   defp cast_uuid(value) when is_binary(value), do: Ecto.UUID.cast(value)
-  defp cast_uuid(_value), do: :error
-
+  defp cast_uuid(_), do: :error
   defp schedule_flush(interval), do: Process.send_after(self(), :flush, interval)
 end

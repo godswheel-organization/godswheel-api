@@ -36,6 +36,14 @@ defmodule GodsWheelWeb.Sermon.SermonUserController do
       {:error, :not_found} ->
         sermon_not_found(conn)
 
+      {:error, {:persistence_unavailable, _reason}} ->
+        Response.send_error(
+          conn,
+          :service_unavailable,
+          "playback_progress_unavailable",
+          "Playback progress could not be saved right now. Please retry shortly."
+        )
+
       {:error, %Ecto.Changeset{} = changeset} ->
         Response.send_changeset_error(
           conn,

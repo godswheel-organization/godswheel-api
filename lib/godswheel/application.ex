@@ -7,7 +7,10 @@ defmodule GodsWheel.Application do
 
   @impl true
   def start(_type, _args) do
+    redis_url = Application.fetch_env!(:godswheel, :redis_url)
+
     children = [
+      {Redix, {redis_url, [name: GodsWheel.Redis]}},
       GodsWheelWeb.Telemetry,
       GodsWheel.Repo,
       {Oban, Application.fetch_env!(:godswheel, Oban)},
