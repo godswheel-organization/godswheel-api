@@ -257,14 +257,31 @@ defmodule GodsWheel.Sermons.ProgressBuffer do
 
   defp entry_to_db(entry) do
     %{
-      id: entry.id,
-      user_id: entry.user_id,
-      sermon_id: entry.sermon_id,
-      position_seconds: entry.position_seconds,
-      position_updated_at: DateTime.from_unix!(entry.position_updated_at, :microsecond),
-      inserted_at: DateTime.from_iso8601(entry.inserted_at) |> elem(1),
-      updated_at: DateTime.from_iso8601(entry.updated_at) |> elem(1)
+      id: entry_value(entry, :id),
+      user_id: entry_value(entry, :user_id),
+      sermon_id: entry_value(entry, :sermon_id),
+      position_seconds: entry_value(entry, :position_seconds),
+      position_updated_at:
+        entry_value(entry, :position_updated_at)
+        |> DateTime.from_unix!(:microsecond),
+      inserted_at:
+        entry_value(entry, :inserted_at)
+        |> DateTime.from_iso8601()
+        |> elem(1),
+      updated_at:
+        entry_value(entry, :updated_at)
+        |> DateTime.from_iso8601()
+        |> elem(1)
     }
+  end
+
+  # Redis JSON decoding returns string keys, while the direct PostgreSQL
+  # fallback passes an atom-keyed map. Read the known fields in either form.
+  defp entry_value(entry, key) do
+    case Map.fetch(entry, key) do
+      {:ok, value} -> value
+      :error -> Map.fetch!(entry, Atom.to_string(key))
+    end
   end
 
   defp insert_entries([]), do: {:ok, 0}
