@@ -385,7 +385,7 @@ defmodule GodsWheelWeb.OpenApiController do
             catalogue_operation(
               "Sermons",
               "List sermons",
-              "Returns published sermons to anonymous callers and ordinary users. Administrators with a valid bearer token can retrieve all sermons. Supports optional title/description search, filters, sorting and pagination. The status query parameter is available only to administrators and accepts published, draft, or scheduled; omitting it returns all publication statuses for administrators. Supplying status as an anonymous or ordinary user returns a validation error. Omit search_in[] to search both title and description; when supplied, every value must be title or description. search and language must be strings. category_id and speaker_id must be UUIDs. sort accepts newest or oldest. page must be a positive integer; limit must be between 1 and 100. The scripture filter accepts a book, chapter, verse, or verse range, such as Romans, Romans 8, Romans 8:28, or Romans 8:28-30. Chapter and verse numbers must be positive, and the ending verse cannot precede the starting verse.",
+              "Returns published sermons to anonymous callers and ordinary users. Administrators with a valid bearer token can retrieve all sermons. Supports optional title/description search, filters, sorting and pagination. Set shuffle=true for a speaker-diversified ordering intended for homepage discovery: matching sermons are grouped by speaker, speaker groups are randomised, and results are interleaved so one speaker does not dominate the first items. The newest sermons from each speaker retain their relative order. Omit shuffle or set it to false to preserve the normal chronological catalogue ordering. Shuffle is applied after the existing filters and before limit/page selection. The status query parameter is available only to administrators and accepts published, draft, or scheduled; omitting it returns all publication statuses for administrators. Supplying status as an anonymous or ordinary user returns a validation error. Omit search_in[] to search both title and description; when supplied, every value must be title or description. search and language must be strings. category_id and speaker_id must be UUIDs. sort accepts newest or oldest. shuffle accepts true or false. page must be a positive integer; limit must be between 1 and 100. The scripture filter accepts a book, chapter, verse, or verse range, such as Romans, Romans 8, Romans 8:28, or Romans 8:28-30. Chapter and verse numbers must be positive, and the ending verse cannot precede the starting verse.",
               [
                 "search",
                 "search_in[]",
@@ -395,6 +395,7 @@ defmodule GodsWheelWeb.OpenApiController do
                 "language",
                 "status",
                 "sort",
+                "shuffle",
                 "page",
                 "limit"
               ],
@@ -2637,6 +2638,9 @@ defmodule GodsWheelWeb.OpenApiController do
                     description: "Administrator-only publication status filter."
                   }
 
+                name == "shuffle" ->
+                  %{type: "boolean", default: false}
+
                 name in ["category_id", "speaker_id"] ->
                   %{type: "string", format: "uuid"}
 
@@ -2682,6 +2686,10 @@ defmodule GodsWheelWeb.OpenApiController do
 
   defp parameter_description("sort") do
     "Controls sermon ordering. newest: most recently published first (default). oldest: earliest published first."
+  end
+
+  defp parameter_description("shuffle") do
+    "When true, randomises speaker-group order and interleaves sermons by speaker for homepage discovery. Applied after filters and before limit/page selection. Defaults to false."
   end
 
   defp parameter_description("search_in[]") do

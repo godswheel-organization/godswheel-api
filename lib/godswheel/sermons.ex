@@ -175,20 +175,59 @@ defmodule GodsWheel.Sermons do
 
   defp list_sermons_query(query, params, status \\ nil) do
     with {:ok, pagination} <- pagination(params),
-         {:ok, filters} <- sermon_filters(params) do
+         {:ok, filters} <- sermon_filters(params),
+         {:ok, shuffle?} <- shuffle_option(params) do
       query = apply_sermon_filters(query, filters)
       query = maybe_filter_publication_status(query, status)
       query = order_sermons(query, filters.sort)
       total_entries = count_entries(query)
 
       entries =
-        query
-        |> limit(^pagination.limit)
-        |> offset(^((pagination.page - 1) * pagination.limit))
-        |> Repo.all()
+        if shuffle? do
+          query
+          |> Repo.all()
+          |> diversify_by_speaker()
+          |> Enum.drop((pagination.page - 1) * pagination.limit)
+          |> Enum.take(pagination.limit)
+        else
+          query
+          |> limit(^pagination.limit)
+          |> offset(^((pagination.page - 1) * pagination.limit))
+          |> Repo.all()
+        end
 
       {:ok, %{entries: entries, meta: pagination_meta(pagination, total_entries)}}
     end
+  end
+
+  defp shuffle_option(params) do
+    case Map.get(params, "shuffle") do
+      nil -> {:ok, false}
+      value when value in [true, "true"] -> {:ok, true}
+      value when value in [false, "false"] -> {:ok, false}
+      _ -> {:error, {:invalid_filter, "shuffle", "must be true or false"}}
+    end
+  end
+
+  defp diversify_by_speaker(sermons) do
+    sermons
+    |> Enum.group_by(& &1.speaker_id)
+    |> Map.values()
+    |> Enum.shuffle()
+    |> interleave_speaker_groups()
+  end
+
+  defp interleave_speaker_groups([]), do: []
+
+  defp interleave_speaker_groups(groups) do
+    heads = Enum.map(groups, &hd/1)
+
+    tails =
+      groups
+      |> Enum.map(&tl/1)
+      |> Enum.reject(&(&1 == []))
+
+    heads ++ interleave_speaker_groups(tails)
   end
 
   def count_sermons_in_category(category_id, user \\ nil) do
