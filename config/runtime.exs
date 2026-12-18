@@ -108,7 +108,7 @@ if config_env() in [:prod, :staging] do
     packs: [
       {:beam,
        thresholds: [
-         memory: 536_870_912,
+         memory: 367_001_600,
          process_memory: false,
          ets_memory: false,
          binary_memory: false,
@@ -116,15 +116,6 @@ if config_env() in [:prod, :staging] do
          atom_count: 500_000,
          port_count: 1_000,
          run_queue: 2
-       ]},
-      {:ecto,
-       repo: GodsWheel.Repo,
-       thresholds: [
-         slow_query: 1_000,
-         slow_queue: 150,
-         slow_db_execution: 500,
-         slow_decode: 150,
-         slow_encode: 150
        ]},
       {:oban,
        thresholds: [
